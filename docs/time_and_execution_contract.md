@@ -34,11 +34,19 @@ session of each week**. At that point that session's official close and all earl
 data are available. The signal uses information with `known_at` at or before that
 moment.
 
+> **Amended 2026-12-01 (AMD-2026-12-01-A).** The close is the earliest signal boundary,
+> not proof that closing data has arrived. Each observation must pass the causal
+> availability rules at the actual decision timestamp. See
+> [`research_contract_amendments.md`](research_contract_amendments.md).
+
 ## Execution timestamp
 
 The earliest permitted execution is the **open of the next regular trading
 session** after the signal session. That is usually the following Monday, or later if
 Monday is a holiday.
+
+> **Amended 2026-12-01 (AMD-2026-12-01-C).** A decision at or after that open is invalid.
+> It is not rescheduled, no later price is substituted, and no new signal is created.
 
 ## Prohibited: same-bar / same-close fills
 
@@ -54,6 +62,11 @@ same-close execution.
 - The **execution session** is the next regular session, whatever weekday it falls on.
 - Early-close sessions are regular sessions. Their close is the early close.
 - A week with no regular session produces no signal.
+
+> **Amended 2026-12-01 (AMD-2026-12-01-B).** These rules apply to the schedule known at
+> the decision time, not to a realized calendar. Where point-in-time scheduling cannot be
+> established, for example an unexpected closure, selection fails closed. The event is
+> reported explicitly, and the signal is never moved earlier with hindsight.
 
 ## Fixed label horizon vs. weekly rebalance interval
 
@@ -104,3 +117,8 @@ Consequences:
   window. Back-adjusted series must not stand in for them without verification.
 - Adjusted fields may be retained for validation and convenience. They must never be
   treated as the contemporaneously known price.
+
+## Amendments
+
+- 2026-12-01: AMD-2026-12-01-A, -B, -C
+  ([`research_contract_amendments.md`](research_contract_amendments.md)).

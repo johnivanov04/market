@@ -28,8 +28,11 @@ portfolio:
   long_only: true
   max_gross_exposure: 1.0
 
+# INITIAL_UNIVERSE_V2 (2026-12-01): V1's thresholds and exclusions with explicit timing
+# semantics (docs/universe_contract.md). V1 remains registered, unchanged, but is not
+# selectable here because its lookback timing was never specified.
 universe:
-  version: INITIAL_UNIVERSE_V1
+  version: INITIAL_UNIVERSE_V2
   listing_scope: us_major_exchange
   security_type: common_operating_company_equity
   excluded_security_classes:
@@ -43,13 +46,17 @@ universe:
     - unit
     - warrant
   eligibility_information: point_in_time
-  price_reference: previous_known_price
+  price_reference: signal_session_unadjusted_close
   min_price_usd: 5.0
   liquidity_lookback_sessions: 60
   min_median_dollar_volume_usd: 20000000.0
   min_history_sessions: 252
   ranking_metric: lagged_median_dollar_volume
   max_constituents: 1000
+  observation_availability: known_by_decision_timestamp
+  liquidity_window: through_signal_session # 60 sessions ending with the signal session
+  history_window: strictly_before_signal_session # 252 sessions before the signal session
+  missing_observation_policy: no_truncation_extension_or_substitution
 
 transaction_costs:
   basis: one_way_traded_notional

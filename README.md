@@ -14,8 +14,10 @@ broker integration.
 Phase progression (high level):
 
 1. **Phase 1:** contracts, data audit and normalization, universe, labels, simple
-   baselines, and an evaluation harness. The current step, 1A, covers only the
-   repository foundation and the typed research contracts.
+   baselines, and an evaluation harness. Implemented so far: 1A (repository foundation
+   and typed research contracts) and 1C.1 (a vendor-independent exchange calendar and
+   causal timing layer, validated on synthetic calendars only; see
+   [`docs/calendar_and_timing.md`](docs/calendar_and_timing.md)).
 2. **Phase 2:** model development and tuning. This starts only after the final
    holdout is frozen.
 3. **Later:** single evaluation on the final holdout, then any consideration of live
@@ -28,7 +30,8 @@ Frozen decisions live in [`docs/`](docs/). Their machine-readable form is
 `equity_research.config`:
 
 - [Research contract](docs/research_contract.md)
-- [Universe contract (`INITIAL_UNIVERSE_V1`)](docs/universe_contract.md)
+- [Universe contract (`INITIAL_UNIVERSE_V2`; original `INITIAL_UNIVERSE_V1`)](docs/universe_contract.md)
+- [Contract amendments](docs/research_contract_amendments.md)
 - [Time and execution contract](docs/time_and_execution_contract.md)
 - [Data contract](docs/data_contract.md)
 - [Experiment contract](docs/experiment_contract.md)

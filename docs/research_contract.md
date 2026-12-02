@@ -79,3 +79,12 @@ them.
 - **Failure is an acceptable outcome.** If the eventual strategy shows no robust
   net-of-cost edge, that is a valid research result and is reported as such. Neither
   the contract nor the evaluation may be changed to rescue a result.
+
+## Amendments
+
+Dated amendments to this and the related contracts are recorded in
+[`research_contract_amendments.md`](research_contract_amendments.md).
+- 2026-12-01: AMD-2026-12-01-A to -D (timing and availability semantics).
+- D introduces `INITIAL_UNIVERSE_V2`, which `configs/phase1/base.yaml` now selects.
+  Every other configuration value is unchanged, and the configuration tests were updated
+  accordingly.

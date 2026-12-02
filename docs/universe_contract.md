@@ -1,4 +1,9 @@
-# Universe contract: `INITIAL_UNIVERSE_V1`
+# Universe contract: `INITIAL_UNIVERSE_V1` (original) and `INITIAL_UNIVERSE_V2` (canonical)
+
+> **Since 2026-12-01 the canonical universe is `INITIAL_UNIVERSE_V2`** (see
+> [below](#initial_universe_v2-2026-12-01)). The rules in the next sections are
+> `INITIAL_UNIVERSE_V1` exactly as originally frozen. They remain registered and
+> unchanged.
 
 Status: **frozen**. `INITIAL_UNIVERSE_V1` may not be redefined. Any change to a rule
 below requires a new version identifier (for example `UNIVERSE_V2`), recorded here
@@ -38,6 +43,10 @@ A security is a candidate at a signal timestamp if, as known at that timestamp:
    >= **$20,000,000**.
 6. **History:** at least **252** prior regular trading sessions of history.
 
+> **V1 is not redefined.** V1 never specified whether these windows include the signal
+> session, or how missing observations are handled. Rather than reinterpret V1, those
+> timing semantics are fixed in its successor `INITIAL_UNIVERSE_V2` (below).
+
 ## Size cap
 
 Among candidates, retain at most the **1,000** securities with the highest lagged
@@ -58,3 +67,56 @@ a new version if necessary, before the universe is implemented:
   median.
 - Whether "history" counts sessions under the stable security identifier across
   ticker changes. The intended answer is yes.
+
+## `INITIAL_UNIVERSE_V2` (2026-12-01)
+
+**Rationale.** AMD-2026-12-01-D
+([`research_contract_amendments.md`](research_contract_amendments.md)) fixes lookback and
+price timing that V1 left unspecified, and narrows V1's "most recent price available" to
+the signal session's close. Under this contract's own rule, that is a rule change, so it
+gets a new version identifier instead of redefining V1. V2 is V1's **deliberate
+pre-experiment successor**. No experiment has used V1.
+
+**Unchanged from V1:**
+- listing scope and security type;
+- all nine exclusions;
+- point-in-time eligibility;
+- the $5.00 / 60-session / $20,000,000 / 252-session / 1,000-constituent thresholds;
+- ranking by lagged median dollar volume.
+
+**Changed timing semantics.** `S` is the signal session and `D` the decision timestamp.
+Each item is a typed field of `UniverseSpec`, pinned in `FROZEN_UNIVERSE_VERSIONS`:
+
+| Rule | V1 (original) | V2 (`base.yaml`) |
+|---|---|---|
+| Price reference (`price_reference`) | `previous_known_price`: "most recent price available at the signal timestamp" | `signal_session_unadjusted_close`: the historically unadjusted close of `S` |
+| Availability (`observation_availability`) | unspecified | `known_by_decision_timestamp`: every observation used must be available by `D` |
+| Liquidity window (`liquidity_window`) | "prior 60 regular sessions" (inclusion of `S` unspecified) | `through_signal_session`: 60 sessions ending with and including `S` |
+| History window (`history_window`) | "252 prior regular trading sessions" (unspecified) | `strictly_before_signal_session`: 252 sessions before `S` |
+| Missing observations (`missing_observation_policy`) | unspecified | `no_truncation_extension_or_substitution`: never shorten, extend or back-fill a window |
+
+**Enforcement:**
+- V1's registered values and serialization are unchanged. Its config hash equals the
+  Phase 1A hash, which a test pins.
+- Only V1 may leave timing unspecified. Any other version must declare all timing fields.
+- `Phase1Config` rejects a universe without explicit timing.
+- Redefining either frozen version fails validation.
+
+**Still open for the universe implementation (not decided by V2):**
+- What happens to a **security** whose required observations within a window are
+  missing, halted or unavailable by `D`. Ineligibility is the obvious candidate, but it is
+  not yet decided.
+- How exchange-session history (the calendar) is distinguished from the security's own
+  observed history, including across ticker changes.
+- The open questions listed above.
+
+**Vendor suitability.** The vendor audits in `docs/vendor_evidence/` and
+`docs/vendor_evaluation.md` are historical records evaluated against V1. Any eventual
+vendor approval must reassess suitability against V2's requirements. The key ones are
+point-in-time availability timestamps for the signal-session close, and the
+availability-basis rules of AMD-2026-12-01-A.
+
+## Amendments
+
+- 2026-12-01: AMD-2026-12-01-D introduces `INITIAL_UNIVERSE_V2` (above).
+  `INITIAL_UNIVERSE_V1` is unchanged.

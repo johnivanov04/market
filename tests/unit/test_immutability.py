@@ -22,6 +22,7 @@ from equity_research.config import (
     FROZEN_UNIVERSE_VERSIONS,
     INITIAL_UNIVERSE_V1,
     INITIAL_UNIVERSE_V1_ID,
+    INITIAL_UNIVERSE_V2,
     ExperimentManifest,
     FrozenMap,
     config_hash,
@@ -89,8 +90,14 @@ def _mutable_values(value: object, path: str) -> Iterator[str]:
 
 @pytest.mark.parametrize(
     "instance",
-    [BASE, _manifest(), _manifest({}), INITIAL_UNIVERSE_V1],
-    ids=["phase1-config", "manifest", "manifest-empty-hyperparameters", "universe-v1"],
+    [BASE, _manifest(), _manifest({}), INITIAL_UNIVERSE_V1, INITIAL_UNIVERSE_V2],
+    ids=[
+        "phase1-config",
+        "manifest",
+        "manifest-empty-hyperparameters",
+        "universe-v1",
+        "universe-v2",
+    ],
 )
 def test_every_reachable_value_is_immutable(instance: BaseModel) -> None:
     assert list(_mutable_values(instance, type(instance).__name__)) == []

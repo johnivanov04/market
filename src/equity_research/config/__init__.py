@@ -22,6 +22,8 @@ from equity_research.config.universe import (
     FROZEN_UNIVERSE_VERSIONS,
     INITIAL_UNIVERSE_V1,
     INITIAL_UNIVERSE_V1_ID,
+    INITIAL_UNIVERSE_V2,
+    INITIAL_UNIVERSE_V2_ID,
     UniverseSpec,
 )
 
@@ -29,6 +31,8 @@ __all__ = [
     "FROZEN_UNIVERSE_VERSIONS",
     "INITIAL_UNIVERSE_V1",
     "INITIAL_UNIVERSE_V1_ID",
+    "INITIAL_UNIVERSE_V2",
+    "INITIAL_UNIVERSE_V2_ID",
     "MARKET_TIMEZONE",
     "REQUIRED_PROVENANCE_FIELDS",
     "ConfigSyntaxError",

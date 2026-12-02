@@ -52,6 +52,14 @@ it was available. It is distinct from the period or observation date it describe
 availability time, the loader must apply an explicit, documented conservative lag.
 It must not assume the data was known at period end.
 
+> **Amended 2026-12-01 (AMD-2026-12-01-A).** `known_at` carries an availability basis:
+> - `ACTUAL` is eligible iff `known_at <= decision`.
+> - `CONSERVATIVE_BOUND` is eligible iff `known_at < decision`.
+> - `ESTIMATED` and missing `known_at` are never eligible.
+>
+> A conservative lag must produce a documented `CONSERVATIVE_BOUND`, never an estimate.
+> See [`research_contract_amendments.md`](research_contract_amendments.md).
+
 Restated values are new records with their own `known_at`. They never replace the
 originally reported values in point-in-time queries.
 
