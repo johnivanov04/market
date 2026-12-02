@@ -17,7 +17,9 @@ Phase progression (high level):
    baselines, and an evaluation harness. Implemented so far: 1A (repository foundation
    and typed research contracts) and 1C.1 (a vendor-independent exchange calendar and
    causal timing layer, validated on synthetic calendars only; see
-   [`docs/calendar_and_timing.md`](docs/calendar_and_timing.md)).
+   [`docs/calendar_and_timing.md`](docs/calendar_and_timing.md)). In progress: 1C.2,
+   security identity and point-in-time reference records, on synthetic data only
+   ([`docs/security_identity_and_temporal_records.md`](docs/security_identity_and_temporal_records.md)).
 2. **Phase 2:** model development and tuning. This starts only after the final
    holdout is frozen.
 3. **Later:** single evaluation on the final holdout, then any consideration of live
