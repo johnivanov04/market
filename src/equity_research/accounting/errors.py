@@ -29,7 +29,13 @@ class OutOfOrderEventError(AccountingError):
     """An event is ordered before an event that has already been applied."""
 
 
-class AmbiguousSplitError(AccountingError):
+class AmbiguousCorporateActionError(AccountingError):
+    """Corporate actions at one timestamp whose combined effect cannot be interpreted
+    safely. They are rejected rather than given an invented order or interpretation;
+    resolving them requires authoritative normalization upstream."""
+
+
+class AmbiguousSplitError(AmbiguousCorporateActionError):
     """A second split of one security at one effective timestamp.
 
     Two such records may be the same corporate action under different identifiers (which
@@ -38,6 +44,31 @@ class AmbiguousSplitError(AccountingError):
     rather than given an invented order or interpretation. Resolving it requires
     authoritative normalization upstream.
     """
+
+
+class DividendError(AccountingError):
+    """A cash-dividend lifecycle violation."""
+
+
+class DuplicateDividendError(DividendError):
+    """A normalized dividend's entitlement, or its payment, has already been processed.
+
+    Detected by the normalized ``DividendId``, whatever the accounting-event IDs."""
+
+
+class DividendConflictError(DividendError):
+    """A ``DividendId`` is reused with different terms (security, rate, currency or
+    entitlement time) from the dividend already recorded under it."""
+
+
+class UnknownDividendError(DividendError):
+    """A payment references a dividend whose entitlement has not been processed. An
+    unknown entitlement is never treated as a zero entitlement."""
+
+
+class DividendPaymentError(DividendError):
+    """A payment that cannot settle the recorded entitlement exactly, e.g. a supplied
+    amount that differs from the receivable. Partial payments are unsupported."""
 
 
 class ValuationError(AccountingError):

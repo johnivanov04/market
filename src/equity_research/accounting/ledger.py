@@ -6,11 +6,11 @@ the batch fails, nothing is applied, and the caller still holds the original sta
 
 Rules:
 
-* **Order.** Events apply in ``order_key`` order: timestamp, then rank (split, cash-raising
-  sell, net-debit sell, buy), then event ID (see ``equity_research.accounting.events``).
-  A batch is sorted by that key, so the result never depends on the order the caller
-  listed events in, and the feasibility of a complete same-timestamp batch never depends
-  on event IDs.
+* **Order.** Events apply in ``order_key`` order: timestamp, then rank (split, dividend
+  entitlement, dividend payment, cash-raising sell, net-debit sell, buy), then event ID
+  (see ``equity_research.accounting.events``). A batch is sorted by that key, so the
+  result never depends on the order the caller listed events in, and the feasibility of a
+  complete same-timestamp batch never depends on event IDs.
 * **No going back.** An event whose ``(timestamp, rank)`` precedes the state's cursor
   ``(as_of, last_rank)`` is rejected (``OutOfOrderEventError``). It would have to be
   inserted into history already applied. This includes any event before an initial
@@ -22,32 +22,61 @@ Rules:
   to ``apply_events`` to obtain the aggregate feasibility guarantee.
 * **No duplicates.** An event ID that was already applied, or that appears twice in a
   batch, is rejected (``DuplicateEventError``). This prevents re-applying the *same
-  normalized record*. It cannot recognise one economic action recorded under two IDs.
-* **Ambiguous splits.** A second split of one security at one effective timestamp is
-  rejected (``AmbiguousSplitError``), never compounded or ordered by ID.
-* **No negative cash, no shorts.** A buy that cannot be paid for in full, or a sale larger
-  than the holding, is rejected. It is never resized.
+  normalized record*. A dividend's entitlement or payment is also rejected a second time
+  by its ``DividendId``, whatever the event IDs (``DuplicateDividendError``).
+* **Ambiguous corporate actions.** A second split of one security at one effective
+  timestamp (``AmbiguousSplitError``), or a split and a dividend entitlement of one
+  security at one timestamp (``AmbiguousCorporateActionError``), is rejected, never
+  ordered by ID. Incremental application cannot bypass this: the split is remembered for
+  the rest of its timestamp, and a split after a same-timestamp entitlement is out of
+  order.
+* **No negative cash, no shorts.** A buy that cannot be paid for in full from cash, or a
+  sale larger than the holding, is rejected. It is never resized. Outstanding dividend
+  receivables never count as cash.
 """
 
 from collections.abc import Iterable
+from datetime import datetime
 from fractions import Fraction
 
+from equity_research.accounting.dividends import (
+    DividendEntitlement,
+    DividendPayment,
+    DividendRecord,
+)
 from equity_research.accounting.errors import (
+    AmbiguousCorporateActionError,
     AmbiguousSplitError,
+    DividendConflictError,
+    DividendPaymentError,
+    DuplicateDividendError,
     DuplicateEventError,
     InsufficientCashError,
     InsufficientPositionError,
     InvalidAccountingInputError,
     OutOfOrderEventError,
+    UnknownDividendError,
 )
-from equity_research.accounting.events import AccountingEvent, Side, StockSplit, Trade, order_key
+from equity_research.accounting.events import EventId, EventRank, Side, StockSplit, Trade
 from equity_research.accounting.state import PortfolioState
 from equity_research.security import SecurityId
 
+type AccountingEvent = Trade | StockSplit | DividendEntitlement | DividendPayment
+_EVENT_TYPES = (Trade, StockSplit, DividendEntitlement, DividendPayment)
+
+
+def order_key(event: AccountingEvent) -> tuple[datetime, EventRank, EventId]:
+    """The deterministic application order of events (see ``accounting.events``)."""
+    return (event.timestamp, event.rank, event.event_id)
+
+
+def _require_event(event: object) -> None:
+    if not isinstance(event, _EVENT_TYPES):
+        raise InvalidAccountingInputError(f"unsupported event {type(event).__name__}")
+
 
 def _check_admissible(state: PortfolioState, event: AccountingEvent) -> None:
-    if not isinstance(event, Trade | StockSplit):  # pyright: ignore[reportUnnecessaryIsInstance]
-        raise InvalidAccountingInputError(f"unsupported event {type(event).__name__}")
+    _require_event(event)
     if event.event_id in state.applied_event_ids:
         raise DuplicateEventError(f"event {event.event_id} has already been applied")
     cursor_passed = event.timestamp < state.as_of or (
@@ -61,14 +90,19 @@ def _check_admissible(state: PortfolioState, event: AccountingEvent) -> None:
             f"precedes already-applied history at {state.as_of.isoformat()}"
             + (f" ({state.last_rank.name})" if state.last_rank is not None else "")
         )
-    if (
-        isinstance(event, StockSplit)
-        and event.timestamp == state.as_of
-        and event.security_id in state.splits_at_as_of
-    ):
+    split_here: frozenset[SecurityId] = (
+        state.splits_at_as_of if event.timestamp == state.as_of else frozenset()
+    )
+    if isinstance(event, StockSplit) and event.security_id in split_here:
         raise AmbiguousSplitError(
             f"split {event.event_id}: {event.security_id} already has a split effective at "
             f"{event.timestamp.isoformat()}; duplicate record or second action is ambiguous"
+        )
+    if isinstance(event, DividendEntitlement) and event.dividend.security_id in split_here:
+        raise AmbiguousCorporateActionError(
+            f"entitlement {event.event_id}: {event.dividend.security_id} also splits at "
+            f"{event.timestamp.isoformat()}; whether the dividend is per pre-split or "
+            "post-split share is ambiguous"
         )
 
 
@@ -83,17 +117,59 @@ def _with_position(
     return updated
 
 
+def _entitle(state: PortfolioState, event: DividendEntitlement) -> DividendRecord:
+    terms = event.dividend
+    existing = state.dividends.get(terms.dividend_id)
+    if existing is not None:
+        if existing.dividend.economic_terms != terms.economic_terms:
+            raise DividendConflictError(
+                f"dividend {terms.dividend_id} is already recorded with different terms "
+                f"(security {existing.security_id})"
+            )
+        raise DuplicateDividendError(
+            f"dividend {terms.dividend_id} was already entitled by event {existing.entitled_by}"
+        )
+    # Entitlements rank before every trade at their timestamp, so the holding now is the
+    # holding immediately before trading at the entitlement boundary.
+    return DividendRecord(terms, state.quantity(terms.security_id), event.event_id)
+
+
+def _settle(state: PortfolioState, event: DividendPayment) -> DividendRecord:
+    terms = event.dividend
+    record = state.dividends.get(terms.dividend_id)
+    if record is None:
+        raise UnknownDividendError(
+            f"payment {event.event_id}: no processed entitlement for {terms.dividend_id}"
+        )
+    if record.dividend.economic_terms != terms.economic_terms:
+        raise DividendConflictError(
+            f"payment {event.event_id}: terms differ from dividend {terms.dividend_id} as "
+            f"entitled (security {record.security_id})"
+        )
+    if record.paid_by is not None:
+        raise DuplicateDividendError(
+            f"dividend {terms.dividend_id} was already paid by event {record.paid_by}"
+        )
+    if event.amount is not None and event.amount != record.amount:
+        raise DividendPaymentError(
+            f"payment {event.event_id} of {event.amount} does not equal the receivable "
+            f"{record.amount} for {terms.dividend_id}; partial payments are unsupported"
+        )
+    return record.settled(event)
+
+
 def apply_event(state: PortfolioState, event: AccountingEvent) -> PortfolioState:
     """``state`` after ``event``. Raises without side effects if the event is rejected."""
     if not isinstance(state, PortfolioState):  # pyright: ignore[reportUnnecessaryIsInstance]
         raise InvalidAccountingInputError("state must be a PortfolioState")
     _check_admissible(state, event)
     positions = dict(state.positions)
+    dividends = dict(state.dividends)
     cash = state.cash
     match event:
         case Trade(side=Side.BUY):
             cash = state.cash + event.cash_flow
-            if cash < 0:
+            if cash < 0:  # spendable cash only: receivables never fund a purchase
                 raise InsufficientCashError(
                     f"buy {event.event_id} needs {event.notional + event.cost} but cash is "
                     f"{state.cash}"
@@ -119,6 +195,12 @@ def apply_event(state: PortfolioState, event: AccountingEvent) -> PortfolioState
             held = state.quantity(event.security_id)
             if held:
                 positions = _with_position(positions, event.security_id, held * event.ratio)
+        case DividendEntitlement():
+            dividends[event.dividend.dividend_id] = _entitle(state, event)  # no cash moves
+        case DividendPayment():
+            settled = _settle(state, event)
+            dividends[event.dividend.dividend_id] = settled
+            cash = state.cash + settled.amount  # the fixed receivable, never re-derived
     # Securities split at the new ``as_of``; the set restarts whenever time advances.
     splits: frozenset[SecurityId] = (
         state.splits_at_as_of if event.timestamp == state.as_of else frozenset()
@@ -132,6 +214,7 @@ def apply_event(state: PortfolioState, event: AccountingEvent) -> PortfolioState
         last_rank=event.rank,
         applied_event_ids=state.applied_event_ids | {event.event_id},
         splits_at_as_of=splits,
+        dividends=dividends,
     )
 
 
@@ -140,8 +223,7 @@ def apply_events(state: PortfolioState, events: Iterable[AccountingEvent]) -> Po
     leaving the caller's ``state`` as the valid result."""
     batch = list(events)
     for event in batch:
-        if not isinstance(event, Trade | StockSplit):  # pyright: ignore[reportUnnecessaryIsInstance]
-            raise InvalidAccountingInputError(f"unsupported event {type(event).__name__}")
+        _require_event(event)
     ids = [event.event_id for event in batch]
     duplicates = sorted({i for i in ids if ids.count(i) > 1})
     if duplicates:

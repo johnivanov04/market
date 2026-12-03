@@ -1,40 +1,48 @@
 """Accounting events: simulated fills (``Trade``) and stock splits (``StockSplit``).
 
+Cash-dividend events live in ``equity_research.accounting.dividends``. The union of all
+event types and the ordering key are in ``equity_research.accounting.ledger``.
+
 Events describe economic outcomes that **have happened**. A ``Trade`` is an
 already-determined simulated fill. There is no order placement, fill generation, slippage
 or liquidity logic here.
 
 **Effective time vs. information time.** An event's timestamp (``executed_at``,
-``effective_at``) is when it takes economic effect on the portfolio. It is *not* when
-information about it became available. A split announced weeks earlier, or recorded by a
-vendor days later, is accounted for at its effective time. Whether that information could
-inform an earlier trading decision is governed by ``KnownAt`` availability
-(``equity_research.calendar``), never by the accounting record.
+``effective_at``, ``entitled_at``, ``paid_at``) is when it takes economic effect on the
+portfolio. It is *not* when information about it became available. A split announced
+weeks earlier, or recorded by a vendor days later, is accounted for at its effective
+time. Whether that information could inform an earlier trading decision is governed by
+``KnownAt`` availability (``equity_research.calendar``), never by the accounting record.
 
 **Ordering key.** Events are applied in the order ``(timestamp, rank, event_id)``. Within one
 timestamp the ranks are:
 
-====  ==================  ===========================================================
-Rank  Name                Events
-====  ==================  ===========================================================
-0     ``SPLIT``           stock splits
-1     ``SELL``            sells whose net cash flow ``notional - cost`` is ``>= 0``
-2     ``NET_DEBIT_SELL``  sells whose explicit cost exceeds their gross proceeds
-3     ``BUY``             buys
-====  ==================  ===========================================================
+====  ========================  =====================================================
+Rank  Name                      Events
+====  ========================  =====================================================
+0     ``SPLIT``                 stock splits
+1     ``DIVIDEND_ENTITLEMENT``  cash-dividend entitlements (no cash moves)
+2     ``DIVIDEND_PAYMENT``      cash-dividend payments (cash rises)
+3     ``SELL``                  sells whose net cash flow ``notional - cost`` is ``>= 0``
+4     ``NET_DEBIT_SELL``        sells whose explicit cost exceeds their gross proceeds
+5     ``BUY``                   buys
+====  ========================  =====================================================
 
-* A split effective at ``T`` applies before any trade at ``T``, so trades at ``T`` are in
-  post-split shares.
+* A split effective at ``T`` applies before any other event at ``T``, so entitlements and
+  trades at ``T`` are in post-split shares. (A split and an entitlement of the *same*
+  security at one timestamp are rejected as ambiguous.)
+* An entitlement at ``T`` captures the holding immediately before trading at ``T``: a sale
+  at ``T`` keeps the dividend, a purchase at ``T`` does not earn it.
+* A payment at ``T`` raises cash before any cash-consuming event at ``T``.
 * Every sell precedes every buy, so sale proceeds at ``T`` fund purchases at ``T``, and a
   security bought at ``T`` cannot be sold at ``T``.
 * Cash-raising sells precede cash-consuming sells. Within one timestamp, cash therefore
-  only rises (ranks 0-1) and then only falls (ranks 2-3). Its lowest point is the start or
+  only rises (ranks 0-3) and then only falls (ranks 4-5). Its lowest point is the start or
   the end of the timestamp, so whether a **complete** same-timestamp batch is feasible
-  depends only on its aggregate: final cash ``>= 0`` and, per security, total sold ``<=``
-  the post-split holding. It never depends on ``event_id``.
+  depends only on its aggregate. It never depends on ``event_id``.
 * Within a rank, every event moves cash in one direction, positions only in one
-  direction, and splits multiply, so the final state does not depend on order.
-  ``event_id`` merely makes the sequence deterministic.
+  direction, splits multiply, and entitlements only read positions, so the final state
+  does not depend on order. ``event_id`` merely makes the sequence deterministic.
 
 A rank is an economic property of the event itself (its kind, side, and sign of net
 cash flow), never of its identifier.
@@ -73,21 +81,25 @@ class EventRank(IntEnum):
     """Application order of events that share one timestamp."""
 
     SPLIT = 0
-    SELL = 1
+    DIVIDEND_ENTITLEMENT = 1
+    """Fixes a cash-dividend entitlement from the holding; moves no cash."""
+    DIVIDEND_PAYMENT = 2
+    """Converts a previously fixed entitlement into cash."""
+    SELL = 3
     """A sell with nonnegative net cash flow: ``notional >= cost``."""
-    NET_DEBIT_SELL = 2
+    NET_DEBIT_SELL = 4
     """A sell whose explicit cost exceeds its gross proceeds: it consumes cash."""
-    BUY = 3
+    BUY = 5
 
 
-def _require_id(value: object) -> None:
+def require_event_id(value: object) -> None:
     if not isinstance(value, EventId):
         raise InvalidAccountingInputError(
             f"event_id must be an EventId, got {type(value).__name__}"
         )
 
 
-def _require_security(value: object) -> None:
+def require_security_id(value: object) -> None:
     if not isinstance(value, SecurityId):
         raise InvalidAccountingInputError(
             f"security_id must be a SecurityId, got {type(value).__name__}"
@@ -126,8 +138,8 @@ class Trade:
         executed_at: datetime,
         cost: ExactInput,
     ) -> None:
-        _require_id(event_id)
-        _require_security(security_id)
+        require_event_id(event_id)
+        require_security_id(security_id)
         if not isinstance(side, Side):  # pyright: ignore[reportUnnecessaryIsInstance]
             raise InvalidAccountingInputError(f"side must be a Side, got {side!r}")
         object.__setattr__(self, "event_id", event_id)
@@ -188,8 +200,8 @@ class StockSplit:
         effective_at: datetime,
         provenance: Provenance,
     ) -> None:
-        _require_id(event_id)
-        _require_security(security_id)
+        require_event_id(event_id)
+        require_security_id(security_id)
         if not isinstance(provenance, Provenance):  # pyright: ignore[reportUnnecessaryIsInstance]
             raise InvalidAccountingInputError("provenance must be a Provenance")
         new = positive(new_shares, name="new_shares")
@@ -222,11 +234,3 @@ class StockSplit:
         valuation mark, and actual post-split prices may differ through ordinary market
         movement."""
         return positive(price_before, name="price_before") / self.ratio
-
-
-type AccountingEvent = Trade | StockSplit
-
-
-def order_key(event: AccountingEvent) -> tuple[datetime, EventRank, EventId]:
-    """The deterministic application order of events. See the module docstring."""
-    return (event.timestamp, event.rank, event.event_id)

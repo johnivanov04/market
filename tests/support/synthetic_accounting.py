@@ -1,13 +1,21 @@
 """Synthetic accounting fixtures. Every security, price and event is invented."""
 
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from fractions import Fraction
+from itertools import permutations
 from pathlib import Path
 
 from hypothesis import strategies as st
 
 from equity_research.accounting import (
+    AccountingError,
+    AccountingEvent,
+    CashDividend,
+    DividendEntitlement,
+    DividendId,
+    DividendPayment,
     EventId,
     ExactInput,
     Mark,
@@ -15,6 +23,7 @@ from equity_research.accounting import (
     Side,
     StockSplit,
     Trade,
+    apply_events,
     scenario_bps,
 )
 from equity_research.config import load_phase1_config
@@ -29,6 +38,8 @@ SEC_A, SEC_B, SEC_C = SecurityId("SEC-A"), SecurityId("SEC-B"), SecurityId("SEC-
 SECURITIES = (SEC_A, SEC_B, SEC_C)
 START = datetime(2026, 9, 1, 13, 30, tzinfo=UTC)
 SYNTHETIC_ACTIONS = SourceId("synthetic/corporate-actions")
+SYNTHETIC_DIVIDENDS = SourceId("synthetic/dividends")
+SYNTHETIC_PAYMENTS = SourceId("synthetic/dividend-payments")
 
 
 def at(minutes: int) -> datetime:
@@ -91,6 +102,91 @@ def mark(security: SecurityId, price: ExactInput, minute: int) -> Mark:
     return Mark(security, price, at(minute))
 
 
+def dividend(
+    dividend_id: str, security: SecurityId, per_share: ExactInput, minute: int
+) -> CashDividend:
+    """Normalized USD cash-dividend terms, entitled at ``START + minute``."""
+    return CashDividend(
+        DividendId(dividend_id),
+        security,
+        per_share,
+        at(minute),
+        Provenance(SYNTHETIC_DIVIDENDS, dividend_id, "synthetic-snapshot-1"),
+    )
+
+
+def entitle(event: str, terms: CashDividend) -> DividendEntitlement:
+    return DividendEntitlement(EventId(event), terms)
+
+
+def pay(
+    event: str, terms: CashDividend, minute: int, amount: ExactInput | None = None
+) -> DividendPayment:
+    """An explicitly supplied payment of ``terms`` at ``START + minute``."""
+    return DividendPayment(
+        EventId(event),
+        terms,
+        at(minute),
+        Provenance(SYNTHETIC_PAYMENTS, event, "synthetic-snapshot-1"),
+        amount,
+    )
+
+
+# -- simultaneous-batch helpers ------------------------------------------------------------
+
+type Build = Callable[[str], AccountingEvent]
+"""An event specification awaiting its identifier."""
+
+
+def labelled(builds: Sequence[Build], ids: Sequence[str]) -> list[AccountingEvent]:
+    return [build(i) for build, i in zip(builds, ids, strict=True)]
+
+
+def every_labelling(builds: Sequence[Build]) -> list[list[AccountingEvent]]:
+    """Each assignment of the identifiers ``e0..en`` to ``builds``, in each listing order."""
+    names = [f"e{i}" for i in range(len(builds))]
+    out: list[list[AccountingEvent]] = []
+    for ids in permutations(names):
+        events = labelled(builds, ids)
+        out.extend(list(p) for p in permutations(events))
+    return out
+
+
+def outcome(state: PortfolioState, events: Sequence[AccountingEvent]) -> PortfolioState | None:
+    try:
+        return apply_events(state, events)
+    except AccountingError:
+        return None
+
+
+def economic_view(state: PortfolioState) -> tuple[object, ...]:
+    """Cash, positions, accounting time and each dividend's lifecycle economics. Excludes
+    audit references (which event ID entitled or paid a dividend), which legitimately
+    follow the identifiers."""
+    lifecycle = {
+        d: (r.eligible_quantity, r.amount, r.status, r.paid_at) for d, r in state.dividends.items()
+    }
+    return (state.cash, dict(state.positions), lifecycle, state.as_of, state.last_rank)
+
+
+def unique_outcome(state: PortfolioState, builds: Sequence[Build]) -> PortfolioState | None:
+    """The outcome of the batch (``None`` if rejected), asserting that it is:
+
+    * identical, field for field, under every listing order of one labelling; and
+    * economically identical (``economic_view``) under every assignment of identifiers.
+    """
+    names = [f"e{i}" for i in range(len(builds))]
+    per_labelling: list[PortfolioState | None] = []
+    for ids in permutations(names):
+        events = labelled(builds, ids)
+        first, *rest = (outcome(state, list(p)) for p in permutations(events))
+        assert all(other == first for other in rest)
+        per_labelling.append(first)
+    views = [None if r is None else economic_view(r) for r in per_labelling]
+    assert all(view == views[0] for view in views)
+    return per_labelling[0]
+
+
 # -- Hypothesis strategies (exact values only) ------------------------------------------------
 
 prices = st.decimals(min_value=Decimal("0.01"), max_value=Decimal("5000"), places=2)
@@ -101,6 +197,8 @@ quantities = st.one_of(
 bps_values = st.sampled_from(sorted(BPS.values())) | st.decimals(
     min_value=Decimal("0"), max_value=Decimal("100"), places=2
 )
+dividend_rates = st.decimals(min_value=Decimal("0.0001"), max_value=Decimal("25"), places=4)
+"""USD per share, exact, strictly positive."""
 split_ratios = st.tuples(st.integers(1, 20), st.integers(1, 19)).map(
     lambda pair: (pair[0], (pair[0] + pair[1] - 1) % 20 + 1)
 )

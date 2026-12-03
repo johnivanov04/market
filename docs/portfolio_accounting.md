@@ -1,21 +1,25 @@
-# Portfolio accounting (Phase 1C.3A)
+# Portfolio accounting (Phases 1C.3A and 1C.3B)
 
-Status: **implemented and tested on synthetic data only**, including a hardening pass on
-same-timestamp ordering, temporal boundaries, settlement assumptions and duplicate
-corporate actions. Package: `equity_research.accounting`.
+Status: **implemented and tested on synthetic data only**. Phase 1C.3A covers cash,
+positions, trades, costs, valuation, stock splits and event ordering, including a
+hardening pass on same-timestamp ordering, temporal boundaries, settlement assumptions and
+duplicate corporate actions. Phase 1C.3B adds **ordinary USD cash dividends**:
+entitlement, receivables and payment. Package: `equity_research.accounting`.
 
 This layer is **accounting, not a backtester**. It applies already-determined simulated
-fills and stock splits to an immutable portfolio state, and values that state from
-explicitly supplied prices. It does none of the following:
+fills, stock splits and cash-dividend events to an immutable portfolio state, and values
+that state from explicitly supplied prices. It does none of the following:
 - generate orders or fills;
 - model slippage, liquidity or partial fills;
 - size or optimize positions;
 - compute performance.
 
 **Not yet supported:**
-- dividends (Phase 1C.3B);
 - spinoffs, acquisitions, delistings and terminal values (Phase 1C.3C);
-- cash-in-lieu, stock dividends, cost basis, realized gains and taxes.
+- special-distribution entitlement rules, due bills, stock dividends, dividend
+  withholding, foreign currencies, dividend reinvestment, partial payments,
+  cancellations and unresolved recoveries;
+- cash-in-lieu, cost basis, realized gains and taxes.
 
 ## Numerical representation
 
@@ -38,9 +42,10 @@ context.
 
 ## Portfolio state
 
-`PortfolioState(cash, positions, as_of, last_rank, applied_event_ids, splits_at_as_of)`,
-immutable, created with `PortfolioState.initial(cash, as_of)`:
-- `cash`: USD, exact, never negative. There is no borrowing or leverage.
+`PortfolioState(cash, positions, as_of, last_rank, applied_event_ids, splits_at_as_of,
+dividends)`, immutable, created with `PortfolioState.initial(cash, as_of)`:
+- `cash`: spendable USD, exact, never negative. There is no borrowing or leverage.
+  Outstanding dividend receivables are **not** cash.
 - `positions`: shares per `SecurityId`, **never per ticker**, each strictly positive.
   - A ticker change has no effect on a position.
   - Two share classes of one issuer are two `SecurityId`s, so two positions.
@@ -48,7 +53,9 @@ immutable, created with `PortfolioState.initial(cash, as_of)`:
 - `as_of` and `last_rank`: the ordering cursor (see *Event ordering*).
 - `applied_event_ids`: every event ever applied, used to reject duplicates.
 - `splits_at_as_of`: securities already split at exactly `as_of`, used to reject an
-  ambiguous second split (see *Duplicate events*).
+  ambiguous second split or same-time dividend entitlement (see *Duplicate events*).
+- `dividends`: the lifecycle record of every processed dividend (see *Cash dividends*).
+  `receivables` and `receivables_total` derive the outstanding ones.
 
 Initial capital is explicit. There are no deposits or withdrawals: cash changes only
 through events. The state owns copies of its inputs.
@@ -116,11 +123,13 @@ cost = |quantity × price| × bps / 10 000
 ## Valuation
 
 ```
-NAV = cash + Σ quantity × mark price
+NAV = cash + Σ quantity × mark price + Σ outstanding dividend receivables
 ```
 
-`value_portfolio(state, marks, valued_at)` returns a `Valuation` whose `nav` reconciles
-exactly to `cash + Σ holding.value`. It requires:
+`value_portfolio(state, marks, valued_at)` returns a `Valuation` with each component
+explicit (`cash`, `holdings` and `holdings_value`, `receivables` and
+`receivables_value`) and a `nav` that reconciles exactly to their sum. Receivables are
+covered under *Cash dividends*. It requires:
 - a `Mark(security_id, price, observed_at)` for **every** held security. Otherwise
   `MissingMarkError` is raised. A missing price is never valued at zero or carried
   forward, and the holding is never dropped;
@@ -167,6 +176,191 @@ N-for-M split, with N = `new_shares` and M = `old_shares`, both positive and N �
   observation, and actual post-split prices may differ through ordinary market movement.
   That difference shows up in valuation as real P&L.
 
+## Cash dividends (Phase 1C.3B)
+
+**Scope.** Ordinary **USD cash dividends** on long positions only. Not supported:
+special-distribution entitlement rules, due bills, withholding, foreign exchange,
+reinvestment, partial payments, cancellations, write-offs, payment discrepancies,
+unresolved recoveries and short-position dividend liabilities. Input needing any of these
+fails explicitly; value is never silently discarded or modified.
+
+**"Special" dividends.** A distribution labelled "special" may use this layer only if
+upstream normalization has established that it follows the **ordinary** cash-dividend
+entitlement convention: entitled by the holding at the normalized ex-dividend boundary,
+paid in USD cash. Several such distributions on one security at one boundary remain
+separate records. Large distributions whose entitlement follows different rules (for
+example due-bill trading, or an ex-date set after the payment date) are **not**
+implemented. A "special" label is not evidence that the ordinary convention applies.
+
+### Lifecycle
+
+| Step | Event or state | Cash | NAV |
+|---|---|---|---|
+| 1. The security goes ex-dividend | `DividendEntitlement` at the entitlement boundary | unchanged | unchanged with a theoretical ex-dividend mark |
+| 2. Eligible quantity captured | `DividendRecord.eligible_quantity` | — | — |
+| 3. Receivable recognized | `amount = eligible_quantity × amount_per_share` | unchanged | receivable added |
+| 4. Receivable outstanding | `DividendStatus.OUTSTANDING`, for as long as it takes | unchanged | receivable included |
+| 5. Payment | `DividendPayment` | `+ amount` | unchanged: receivable → cash |
+
+The layer distinguishes **owned shares** (`positions`), **economic entitlement**
+(`DividendRecord`), **outstanding receivables** (`receivables`), **received cash**
+(`cash`) and **NAV** (`Valuation.nav`).
+
+### Identity and events
+
+- `DividendId` identifies the **normalized economic dividend**. It is distinct from the
+  `EventId` of each accounting event: one dividend has an entitlement event and a payment
+  event, each with its own `EventId`, and all lifecycle checks use the `DividendId`.
+- `CashDividend(dividend_id, security_id, amount_per_share, entitled_at, provenance,
+  currency="USD")` holds the normalized terms:
+  - a strictly positive, finite, exact rate (floats, NaN and infinity are rejected);
+  - currency `"USD"` only;
+  - a `SecurityId`, never a ticker. A ticker change cannot touch a dividend or its
+    receivable;
+  - a timezone-aware entitlement-effective timestamp;
+  - explicit source provenance.
+- `DividendEntitlement(event_id, dividend)` happens at `dividend.entitled_at`.
+- `DividendPayment(event_id, dividend, paid_at, provenance, amount=None)` is an
+  **explicitly supplied, normalized economic payment**. `paid_at` must be strictly after
+  `entitled_at` (an initial simplified policy).
+
+**Four distinct things.**
+
+| Concept | Represented by | Role |
+|---|---|---|
+| Normalized economic dividend identity | `DividendId` plus `CashDividend.economic_terms` (identity, security, rate, entitlement time, currency) | What the lifecycle checks compare |
+| Accounting-event identity | each event's `EventId` | Prevents re-applying one record; audit |
+| Entitlement evidence | the `provenance` of the `CashDividend` used to entitle | Kept on the record as `DividendRecord.provenance` |
+| Payment evidence | `DividendPayment.provenance` | Kept on the settled record as `payment_provenance` |
+
+Provenance is **evidence, not identity**. The entitlement and the payment may come from
+different source records or snapshots: a payment whose `CashDividend` has the same
+economic terms but different provenance settles the receivable. Conversely, matching
+provenance never lets a different security, rate or entitlement time through; those are
+`DividendConflictError`. A re-entitlement with the same economic terms from another source
+is a `DuplicateDividendError`. Cross-vendor reconciliation remains upstream.
+
+**`DividendPayment.amount`.**
+- It is the portfolio's **total actual cash receipt** in USD, not the issuer's per-share
+  rate.
+- Supply it when the evidence states what this portfolio received; it must then equal the
+  receivable exactly.
+- Omit it when the evidence establishes that the dividend **was paid** but not this
+  portfolio's receipt.
+
+In both cases the credited amount is the recorded receivable. Before supplying any
+payment event, the caller must have evidence that payment **actually occurred**, such as a
+normalized paid-dividend record or a cash receipt. A scheduled or announced payment date
+alone never establishes payment.
+
+**Dates.** Declaration (announcement), ex-dividend, record and payment dates are distinct
+concepts. Only two normalized timestamps are used, both supplied by the caller:
+- the **entitlement-effective timestamp**, i.e. the normalized ex-dividend boundary;
+- the **actual payment** timestamp.
+
+An announced or scheduled payment date is not a payment, and it is not represented. A
+missing or delayed payment creates no cash. No vendor-specific date normalization is
+done.
+
+### Entitlement
+
+- **Eligible quantity.** The holding **immediately before trading at the entitlement
+  boundary**. Entitlements rank before every trade at their timestamp, so:
+  - a position held before the boundary earns the dividend;
+  - a sale at the boundary keeps the already-earned entitlement;
+  - a purchase at the boundary does not earn it;
+  - selling everything afterwards does not remove the receivable;
+  - buying more afterwards does not increase it.
+- **Fixed amount.** `entitlement_amount = eligible_quantity × amount_per_share`, exact.
+  Fractional shares earn proportionate exact amounts. Both the quantity and the amount are
+  stored on the `DividendRecord` and never recalculated, not at payment, not after later
+  trades and not after later splits.
+- **Zero holdings.** If nothing is held, the entitlement is still **processed and
+  recorded**, with quantity 0, amount 0 and status `NO_ENTITLEMENT`. It is not a
+  receivable. This makes "processed with nothing owed" distinguishable from "never
+  processed", which is absent from `dividends`.
+- **Not supported.** Recognition on announcement, and short-position liabilities.
+
+### Receivables
+
+`DividendRecord` is immutable and identifies:
+- the `DividendId` and `SecurityId`;
+- the original eligible quantity;
+- the rate;
+- the exact amount;
+- the entitlement timestamp;
+- entitlement provenance;
+- the entitling `EventId`;
+- once paid, the paying `EventId`, `paid_at` and `payment_provenance`, which are all set
+  together or all absent.
+
+`PortfolioState.dividends` keeps every record by `DividendId`. Its properties:
+- **No negative values.** Quantities and amounts are never negative.
+- **Isolated.** It is copied from caller collections and is read-only.
+- **Never merged.** Records are not merged by security: two normalized ordinary-convention
+  distributions on one ex-date, or successive quarters, stay distinct. `receivables` lists the
+  outstanding ones in `DividendId` order, and `receivables_total` sums them for reporting.
+- **Independent of the holding.** Selling the security, a ticker change and a later split
+  leave the record unchanged.
+
+### Payment
+
+For a valid payment of an outstanding receivable:
+
+```
+cash_after = cash_before + receivable_amount
+outstanding_after = 0
+```
+
+**Convention.** The record is **kept and marked settled** (`paid_by`, `paid_at`,
+`payment_provenance`, status `SETTLED`), never deleted, so the dividend's lifecycle
+position stays known.
+
+Payment requires:
+- an already processed entitlement for the same `DividendId`. Otherwise
+  `UnknownDividendError`: an unknown entitlement is never treated as zero;
+- identical **economic terms** (`CashDividend.economic_terms`; provenance may differ). A
+  different security, rate or entitlement time under the same `DividendId` raises
+  `DividendConflictError`;
+- not already settled. Otherwise `DuplicateDividendError`, **whatever the payment's event
+  ID**; the same event ID raises `DuplicateEventError`;
+- a supplied `amount`, if any, equal to the receivable. Otherwise `DividendPaymentError`;
+  partial payment is unsupported.
+
+The credited amount is the **recorded** receivable, never derived from the holding at
+payment time. Payment works after the position has been fully liquidated. Paying a
+`NO_ENTITLEMENT` record credits nothing and settles it; paying it again is rejected. A
+failed payment raises and leaves the state unchanged. Time passing never pays, cancels or
+writes off a receivable.
+
+### Spendable cash
+
+Purchasing power in this abstraction is **cash only**, not NAV and not receivables:
+- an unpaid receivable cannot fund a purchase;
+- the same purchase succeeds once the payment has been applied;
+- a payment at `T` ranks before cash-consuming trades at `T`, so it funds same-timestamp
+  purchases (the trade-date convention);
+- a payment at a later timestamp can never fund an earlier purchase, because events apply
+  chronologically.
+
+### Valuation of receivables
+
+- **Face value.** Receivables are valued at their recorded face amount (no discounting or
+  credit risk; an initial simplified convention).
+- **No mark needed.** A receivable needs no security mark, so it is valued after the
+  shares are sold. Every security still **held** still needs a contemporaneous mark, under
+  the unchanged rules.
+- **Payment is value-neutral.** It moves value from receivables to cash.
+- **No manufactured price adjustment.** No ex-dividend price adjustment is ever created.
+  - Market-value changes come only from the supplied **unadjusted** marks.
+  - The dividend counts only through the receivable and its payment.
+  - A dividend-adjusted mark would count the dividend twice and must not be supplied.
+  - A theoretical ex-dividend price, `price − amount_per_share`, may be supplied in
+    synthetic tests to show neutrality. Actual marks around the ex-date remain measurable
+    market movement.
+- **Share units.** The caller must supply unadjusted marks in the share units of the
+  position.
+
 ## Event ordering
 
 ### Ranks within one timestamp
@@ -177,12 +371,17 @@ of the event (its kind, side and the sign of its net cash flow), never of its id
 | Rank | Name | Events |
 |---|---|---|
 | 0 | `SPLIT` | stock splits |
-| 1 | `SELL` | sells with net cash flow `notional − cost ≥ 0` |
-| 2 | `NET_DEBIT_SELL` | sells whose explicit cost exceeds their gross proceeds |
-| 3 | `BUY` | buys |
+| 1 | `DIVIDEND_ENTITLEMENT` | cash-dividend entitlements (no cash moves) |
+| 2 | `DIVIDEND_PAYMENT` | cash-dividend payments (cash rises) |
+| 3 | `SELL` | sells with net cash flow `notional − cost ≥ 0` |
+| 4 | `NET_DEBIT_SELL` | sells whose explicit cost exceeds their gross proceeds |
+| 5 | `BUY` | buys |
 
-- A split effective at `T` applies before trades at `T`, so those trades are in
-  post-split shares.
+- A split effective at `T` applies before entitlements and trades at `T`, so those are
+  in post-split shares.
+- An entitlement at `T` reads the holding before any trade at `T`, and moves no cash.
+- A payment at `T` raises cash before every cash-consuming event at `T`. Recognition
+  (entitlement) never increases spendable cash; payment does.
 - Every sell precedes every buy. Sale proceeds at `T` fund purchases at `T`, and a
   security bought at `T` cannot be sold at `T`.
 - Cash-raising sells precede cash-consuming sells.
@@ -190,17 +389,22 @@ of the event (its kind, side and the sign of its net cash flow), never of its id
 ### Complete simultaneous batches: aggregate feasibility
 
 A **complete simultaneous batch** is the full set of events at one timestamp, passed to
-one `apply_events` call. Because of the ranks, cash within a timestamp only rises (splits
-and cash-raising sells) and then only falls (net-debit sells and buys). Its lowest point
-is therefore the start or the end of the timestamp, and positions only fall during sells.
-Consequently a complete simultaneous batch succeeds **if and only if**:
-- final cash `= start cash + Σ cash_flow ≥ 0`; and
+one `apply_events` call. Because of the ranks, cash within a timestamp only rises
+(splits, entitlements, payments and cash-raising sells) and then only falls (net-debit
+sells and buys). Its lowest point is therefore the start or the end of the timestamp, and
+positions only fall during sells. Consequently a complete simultaneous batch succeeds
+**if and only if**:
+- no security has both a split and a dividend entitlement in it (see *Duplicate events*),
+  and every dividend event is valid for the dividend's lifecycle;
+- final cash `= start cash + Σ payments + Σ trade cash_flow ≥ 0`; and
 - for each security, the total quantity sold `≤` the post-split holding.
 
 This depends only on the aggregate: **never on event identifiers or listing order**.
 Within one rank, every event moves cash in one direction and positions in one direction,
-and splits multiply, so a valid batch's final state is also independent of order;
-`event_id` only fixes a deterministic sequence. `apply_events` sorts the batch, and is
+splits multiply, and entitlements only read positions, so a valid batch's final economic
+state is also independent of order. `event_id` only fixes a deterministic sequence. (The
+dividend record does keep, for audit, *which* event ID entitled or paid it; relabelling
+IDs changes only that reference.) `apply_events` sorts the batch, and is
 **atomic**: if any event fails, nothing is applied.
 
 *Defect found and fixed in hardening.* Before this pass, all sells shared one rank, so
@@ -261,6 +465,84 @@ different timestamps compound, as a sequence must; the caller's normalization mu
 they really are distinct actions. Splits of different securities at one timestamp are
 unambiguous and allowed. Cross-vendor corporate-action deduplication is not implemented.
 
+**A split and a dividend entitlement of one security at one timestamp** are rejected
+(`AmbiguousCorporateActionError`). Whether the dividend is per pre-split or post-split
+share cannot be inferred, and no corporate-action ordering framework is invented to choose.
+Incremental application cannot bypass this:
+- a split remembered in `splits_at_as_of` rejects a later entitlement at that timestamp,
+  even after other same-time events;
+- a split after a same-timestamp entitlement is out of order.
+
+A split and an entitlement at different timestamps are a sequence: a split before the
+boundary changes the eligible quantity, and a split after it leaves the fixed entitlement
+unchanged. Several entitlements of one security at one timestamp (distinct normalized
+dividends following the ordinary convention) are allowed, because cash entitlements from
+the same holding are additive and unambiguous.
+
+**Dividends: identity-level protection.** Beyond event-ID protection, the `DividendId`
+lifecycle in `PortfolioState.dividends` rejects, whatever the event IDs:
+
+| Input | Error |
+|---|---|
+| Second entitlement of a processed `DividendId` (same terms) | `DuplicateDividendError` |
+| Reuse of a `DividendId` with other terms, e.g. another security | `DividendConflictError` |
+| Payment before the entitlement has been processed | `UnknownDividendError` |
+| Second payment, including after settlement, or of a zero entitlement | `DuplicateDividendError` |
+
+One economic dividend recorded under **two different `DividendId`s** is two dividends to
+this layer and would be counted twice. Matching security, ex-date and rate is not treated
+as proof of a duplicate (two genuine distributions can match). Reconciling them is
+upstream normalization, which is not built.
+
+### Direct construction, initialization and restoring
+
+A `PortfolioState` can be constructed directly, for example as a test fixture or a future
+restored portfolio. Construction checks **structural consistency** only, and does not
+prove that the recorded history happened.
+
+| Check | Where |
+|---|---|
+| Entitled quantity ≥ 0; amount derived as quantity × rate, never supplied | `DividendRecord` |
+| Rate strictly positive, USD | `CashDividend` |
+| Zero entitlement is never a receivable | `DividendRecord.status` |
+| Settlement metadata all set or all absent; payment strictly after entitlement | `DividendRecord` |
+| Record key equals the record's `DividendId` | `PortfolioState` |
+| No entitlement or payment after `as_of` | `PortfolioState` |
+| Each record's entitling and paying event IDs are in `applied_event_ids` | `PortfolioState` |
+| A step exactly at `as_of` requires `last_rank` to have reached its rank; a split and an entitlement of one security at `as_of` are rejected | `PortfolioState` |
+| Caller collections are copied; records are immutable | all |
+
+The last three state checks were added in the 1C.3B hardening pass, after direct
+construction was found to admit records dated after `as_of`, entitling or paying event IDs
+that could then be reused, and a cursor that let a same-security split at the entitlement
+instant through.
+
+**A newly initialized cash portfolio is not a restored portfolio.**
+`PortfolioState.initial(cash, T0)` owns nothing and has no dividend history. It cannot
+collect a dividend entitled before `T0`.
+
+Example: an entitlement on June 1, a portfolio funded on June 5, shares bought on June 6
+and a payment on June 15.
+- The payment raises `UnknownDividendError`. It is never derived from the June 15
+  holding.
+- The June 1 entitlement can no longer be applied (`OutOfOrderEventError`).
+
+The future backtester therefore needs an upstream event-selection policy that either:
+- **excludes** payments of entitlements outside the portfolio's ownership history; or
+- when restoring an existing portfolio, supplies a valid, previously established
+  lifecycle record.
+
+The accounting layer never silently ignores an unknown payment. Checkpoint restoration and
+persistent serialization are not implemented.
+
+Other boundaries:
+- an entitlement exactly at initialization uses the initial holding, which is zero for a
+  cash portfolio;
+- an entitlement before initialization is out of order;
+- a payment at the entitlement instant is rejected at construction;
+- valuation before a state's `as_of` is rejected;
+- events not yet applied contribute nothing to value.
+
 ## Accounting time vs. decision time
 
 An event's timestamp is when it takes **economic effect**. It is not when information
@@ -270,6 +552,19 @@ announced weeks earlier or recorded days later. A mark observed at `T` measures 
 could inform a decision is decided only by `KnownAt` availability
 (`docs/calendar_and_timing.md`). A corporate action used to account for an outcome is
 **not** automatically usable in an earlier decision.
+
+For dividends specifically:
+- **Announcements.** Declaration information (amount, dates) must pass the existing
+  `KnownAt` causal availability rules before a strategy may use it. An entitlement or
+  payment record says what happened economically, not what was known earlier.
+- **Future payments.** A payment contributes to cash only once applied. A state including
+  a payment at `P` cannot be valued before `P`, and events apply chronologically, so a
+  payment can never fund an earlier purchase.
+- **Future entitlements.** An entitlement contributes to NAV only once applied, at its
+  boundary.
+- **Accounting boundary.** Applying a complete historical sequence is safe only if the
+  future backtester applies events **only through the requested accounting boundary**.
+  This layer exposes nothing to feature generation, and none is implemented.
 
 ## Worked examples (synthetic, verified by tests)
 
@@ -302,6 +597,41 @@ The net change is +$949 = $1,000 price gain − $51 in costs.
 - `value_portfolio` raises `MissingMarkError: no mark for held securities ['SEC-002']`.
 - It does not value SEC-002 at zero, use a previous price, or omit it.
 
+### Dividend examples (synthetic, verified by tests)
+
+Security SEC-001; dividend `DIV-SEC-001-Q1` of $1.00 per share. There is no cash before
+the entitlement.
+
+**D1. Entitlement with a synthetic ex-dividend mark.**
+
+| Time | Shares | Mark | Holdings | Receivable | Cash | NAV |
+|---|---|---|---|---|---|---|
+| Before the boundary | 100 | $50.00 | $5,000 | $0 | $0 | $5,000 |
+| At the boundary, after entitlement | 100 | $49.00 | $4,900 | $100 | $0 | $5,000 |
+
+The $1 theoretical price decline is exactly offset by the $100 receivable. With an actual
+mark of $49.50, NAV would instead be $5,050: real market movement.
+
+**D2. Sell all 100 shares after entitlement, before payment.** Sell 100 @ $49.00 with no
+cost:
+- shares 0; cash $4,900; receivable still $100;
+- NAV $5,000, with no mark needed for SEC-001, which is no longer held.
+
+**D3. Attempted purchase with an unpaid receivable.** With cash $4,900 and receivable
+$100:
+- buying 100 SEC-002 @ $49.50 ($4,950) raises `InsufficientCashError`, because the
+  receivable is not spendable;
+- buying 100 @ $49.00 ($4,900) succeeds and leaves $0.
+
+**D4. Payment.** Continuing from D2, the payment at the payment time:
+
+| | Cash | Receivable | NAV |
+|---|---|---|---|
+| Before payment | $4,900 | $100 | $5,000 |
+| After payment | $5,000 | $0 | $5,000 |
+
+NAV does not increase because a receivable became cash.
+
 ## Guarantees and responsibilities
 
 ### Intrinsic accounting guarantees (enforced and tested)
@@ -323,11 +653,22 @@ The net change is +$949 = $1,000 price gain − $51 in costs.
   splits rejected; theoretical neutrality; observed price moves remain measurable.
 - **Time.** No event before the initial state's `as_of` or before already-applied
   history; atomic batches.
+- **Dividends.**
+  - **Entitlement:** exact entitlement from the holding before trades at the boundary,
+    fixed against later trades and splits; zero entitlements recorded, not owed.
+  - **Receivables:** distinct per `DividendId`; excluded from spendable cash; included in
+    NAV at face value without a mark.
+  - **Payment:** credits exactly the recorded amount and is NAV-neutral.
+  - **Lifecycle rejections:** unknown, duplicate, conflicting and mismatched dividend
+    events are rejected by `DividendId`; same-security split and entitlement at one
+    timestamp rejected.
 
 ### Simultaneous-batch conventions (documented policy, enforced and tested)
 
-- Rank order split → cash-raising sell → net-debit sell → buy at each timestamp.
-- Trade-date cash: same-timestamp sale proceeds fund same-timestamp purchases.
+- Rank order split → dividend entitlement → dividend payment → cash-raising sell →
+  net-debit sell → buy at each timestamp.
+- Trade-date cash: same-timestamp sale proceeds and dividend payments fund
+  same-timestamp purchases.
 - Shares bought at a timestamp cannot be sold at that timestamp.
 - Feasibility of a complete batch equals the aggregate conditions above; event IDs and
   listing order affect neither feasibility nor the final state.
@@ -342,12 +683,19 @@ sequencing.
 - Supply marks that are unadjusted, in post-event share units, observed at the valuation
   time, after applying every event through that time.
 - Never treat accounting or valuation inputs as available to a decision; use `KnownAt`.
-- Ensure that distinct event IDs denote distinct economic actions.
+- Ensure that distinct event IDs denote distinct economic actions, and distinct
+  `DividendId`s distinct economic dividends.
+- Supply the normalized entitlement-effective timestamp, and payment events only for
+  payments that actually occurred.
+- Supply marks free of dividend adjustment, so the dividend is not counted twice.
 
 ### Future ingestion guarantees (not yet built)
 
-- Authoritative normalization and cross-source reconciliation of corporate actions, so
-  that one economic action has exactly one event ID.
+- Authoritative normalization and cross-source reconciliation of corporate actions and
+  dividends, so that one economic action has exactly one event ID and one dividend has
+  exactly one `DividendId`.
+- Vendor-specific normalization of declaration, ex, record and payment dates into the
+  entitlement and actual-payment timestamps.
 - Unadjusted prices with a verified adjustment basis, in the share units of the position.
 - A staleness or missing-price policy, if ever adopted, defined explicitly.
 
@@ -370,7 +718,16 @@ sequencing.
   - replay and permutation give identical states;
   - a random same-timestamp batch (with splits, net-debit sells and binding cash) succeeds
     exactly when the aggregate conditions hold, with an identical result under any
-    relabelling of IDs and any listing order.
+    relabelling of IDs and any listing order;
+  - an entitlement equals the eligible quantity times the rate exactly, and is invariant
+    to subsequent trades and to subsequent splits;
+  - a theoretical ex-dividend decline plus the receivable preserves NAV;
+  - full payment preserves NAV and raises cash by exactly the settled amount;
+  - replaying a random dividend lifecycle (trades, splits, entitlements, payments) is
+    deterministic, matches any permuted batch of the applied events, and reconciles NAV;
+  - a random same-timestamp batch with splits, entitlements, payments and trades is
+    ambiguous, infeasible or feasible exactly as predicted from its aggregate, with
+    identical economics under any relabelling and listing order.
 - **Mutation testing.** Each of these was caught:
   - removing the insufficient-cash check;
   - double-charging costs;
@@ -381,7 +738,15 @@ sequencing.
   - admitting events before initialization;
   - removing the same-timestamp rank cursor or the earlier-timestamp check;
   - removing the ambiguous-split check;
-  - never resetting the split cursor.
+  - never resetting the split cursor;
+  - recomputing the entitlement from payment-date holdings;
+  - excluding receivables from NAV;
+  - recognizing dividend cash at entitlement;
+  - allowing a second payment under a new event ID;
+  - processing purchases before a same-timestamp entitlement;
+  - letting unpaid receivables fund purchases;
+  - removing the split/entitlement ambiguity check;
+  - removing the payment-amount check.
 
 ## Remaining limitations
 
@@ -391,7 +756,24 @@ sequencing.
 - Zero-price marks are rejected. Worthless securities and unresolved terminal values are
   deferred to Phase 1C.3C.
 - No cash-in-lieu. Fractional shares are kept exactly; real brokers settle them in cash.
-- No dividends, spinoffs, acquisitions, delistings or terminal values (later stages).
+- Only ordinary USD cash dividends on long positions. No special-distribution rules,
+  due bills, withholding, foreign exchange, reinvestment, partial payments, cancellations,
+  write-offs, recoveries or short dividend liabilities.
+- Receivables are carried at face value with no credit or timing risk, and no
+  delayed-payment policy exists: an unpaid receivable stays outstanding indefinitely, with
+  no automatic write-off.
+- Dividend announcement information is not yet integrated with `KnownAt` causal
+  availability; that remains a documented requirement for strategy use.
+- Direct state construction is checked for consistency, not authenticity. There is no
+  checkpoint restoration and no event-selection policy for portfolios that start after an
+  entitlement.
+- Payment must be strictly after entitlement, and its amount must equal the receivable;
+  dividend-rate revisions between entitlement and payment are rejected as conflicts.
+- A split and an entitlement of one security at one timestamp are rejected rather than
+  ordered.
+- One economic dividend under two `DividendId`s is double counted; it depends on future
+  normalization.
+- No spinoffs, acquisitions, delistings or terminal values (later stages).
 - Trade-date cash only; no settlement, margin or buying-power model.
 - Flat basis-point costs only, with no market-impact or spread model.
 - One economic action recorded under two IDs at different timestamps cannot be detected

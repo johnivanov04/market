@@ -6,8 +6,9 @@
   causal signal / execution / label timing, built from explicitly supplied sessions.
 * ``equity_research.security`` (Phase 1C.2): security / issuer identity and bitemporal,
   point-in-time reference records (tickers, vendor IDs, listing, venue, classification).
-* ``equity_research.accounting`` (Phase 1C.3A): exact portfolio accounting (cash,
-  long positions, simulated fills, explicit costs, valuation, stock splits).
+* ``equity_research.accounting`` (Phases 1C.3A-B): exact portfolio accounting (cash,
+  long positions, simulated fills, explicit costs, valuation, stock splits, ordinary USD
+  cash dividends).
 
 There is no market data, feature, label value, model, backtest, or broker code yet.
 """

@@ -6,17 +6,15 @@ identifiers or listing order. Incrementally supplied events are checked against 
 history applied so far, and the cursor forbids inserting into it.
 """
 
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from decimal import Decimal
 from fractions import Fraction
-from itertools import permutations
 
 import pytest
 from hypothesis import event, given
 from hypothesis import strategies as st
 
 from equity_research.accounting import (
-    AccountingError,
     AccountingEvent,
     AmbiguousSplitError,
     EventRank,
@@ -37,51 +35,27 @@ from support.synthetic_accounting import (
     SEC_C,
     SECURITIES,
     START,
+    Build,
     buy,
+    dividend,
+    entitle,
+    every_labelling,
+    labelled,
+    outcome,
+    pay,
     sell,
     split,
     trade,
+    unique_outcome,
 )
 
 T = 60  # minutes after START: the common timestamp of each simultaneous batch
-
-type Build = Callable[[str], AccountingEvent]
-"""An event specification awaiting its identifier."""
 
 
 def held(cash: Decimal | int = 0, **quantities: int) -> PortfolioState:
     """A state at ``START`` with ``cash`` and positions such as ``a=1, b=2``."""
     ids = {"a": SEC_A, "b": SEC_B, "c": SEC_C}
     return PortfolioState(cash, {ids[k]: q for k, q in quantities.items()}, START)
-
-
-def labelled(builds: Sequence[Build], ids: Sequence[str]) -> list[AccountingEvent]:
-    return [build(i) for build, i in zip(builds, ids, strict=True)]
-
-
-def every_labelling(builds: Sequence[Build]) -> list[list[AccountingEvent]]:
-    """Each assignment of the identifiers ``e0..en`` to ``builds``, in each listing order."""
-    names = [f"e{i}" for i in range(len(builds))]
-    out: list[list[AccountingEvent]] = []
-    for ids in permutations(names):
-        events = labelled(builds, ids)
-        out.extend(list(p) for p in permutations(events))
-    return out
-
-
-def outcome(state: PortfolioState, events: Sequence[AccountingEvent]) -> PortfolioState | None:
-    try:
-        return apply_events(state, events)
-    except AccountingError:
-        return None
-
-
-def unique_outcome(state: PortfolioState, builds: Sequence[Build]) -> PortfolioState | None:
-    """The outcome of the batch, asserting it is identical under every labelling and
-    listing order (``None`` if rejected)."""
-    first, *rest = (outcome(state, events) for events in every_labelling(builds))
-    assert all(other == first for other in rest)
-    return first
 
 
 # -- simultaneous batches ---------------------------------------------------------
@@ -282,8 +256,13 @@ def test_no_event_precedes_initialization_even_with_empty_history(
         apply_events(state, [buy("b0", SEC_B, 1, 1, 5), event_])  # atomic: nothing applied
 
 
+# Dividends entitled at minute 10, so that payments at T are admissible.
+_EARLY_A, _EARLY_B = dividend("DIV-A-0", SEC_A, 1, 10), dividend("DIV-B-0", SEC_B, 1, 10)
+
 _SAME_TIME = {
     EventRank.SPLIT: split("x1", SEC_A, 2, 1, T),
+    EventRank.DIVIDEND_ENTITLEMENT: entitle("d1", dividend("DIV-A-1", SEC_A, 1, T)),
+    EventRank.DIVIDEND_PAYMENT: pay("p1", _EARLY_A, T),
     EventRank.SELL: sell("s1", SEC_A, 1, 1, T),
     EventRank.NET_DEBIT_SELL: sell("s2", SEC_A, 1, 1, T, 2),
     EventRank.BUY: buy("b1", SEC_B, 1, 1, T),
@@ -295,9 +274,14 @@ _SAME_TIME = {
 def test_incremental_same_timestamp_events_cannot_be_inserted_retroactively(
     first: EventRank, later: EventRank
 ) -> None:
-    state = apply_event(held(100, a=10, b=10), _SAME_TIME[first])
+    entitled = apply_events(
+        held(100, a=10, b=10), [entitle("e1", _EARLY_A), entitle("e2", _EARLY_B)]
+    )
+    state = apply_event(entitled, _SAME_TIME[first])
     follow_up = {
         EventRank.SPLIT: split("x9", SEC_C, 2, 1, T),  # another security: unambiguous
+        EventRank.DIVIDEND_ENTITLEMENT: entitle("d9", dividend("DIV-B-1", SEC_B, 1, T)),
+        EventRank.DIVIDEND_PAYMENT: pay("p9", _EARLY_B, T),
         EventRank.SELL: sell("s9", SEC_B, 1, 1, T),
         EventRank.NET_DEBIT_SELL: sell("s8", SEC_B, 1, 1, T, 2),
         EventRank.BUY: buy("b9", SEC_C, 1, 1, T),

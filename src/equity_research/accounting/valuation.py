@@ -1,6 +1,16 @@
 """Portfolio valuation from explicitly supplied, unadjusted, contemporaneous marks.
 
-    NAV = cash + sum(quantity * mark price)
+    NAV = cash + sum(quantity * mark price) + outstanding dividend receivables
+
+Each component is explicit in the ``Valuation``. Receivables are valued at their recorded
+face amount (an initial simplified convention: no discounting or credit risk) and need no
+security mark, so a receivable survives the sale of the shares that earned it. A payment
+moves value from receivables to cash without changing NAV.
+
+**No dividend double counting.** No ex-dividend price adjustment is ever manufactured.
+The market-value change of a holding comes only from the supplied unadjusted marks, and
+the dividend only from the receivable and its payment. A dividend-adjusted mark would
+count the dividend twice and must never be supplied.
 
 **Mark policy.** For now, every mark must be observed **exactly** at the valuation
 timestamp:
@@ -31,6 +41,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from fractions import Fraction
 
+from equity_research.accounting.dividends import DividendRecord
 from equity_research.accounting.errors import (
     FutureMarkError,
     InvalidAccountingInputError,
@@ -71,23 +82,34 @@ class Holding:
 
 @dataclass(frozen=True, slots=True)
 class Valuation:
-    """A reconciled valuation: ``nav == cash + sum(h.value for h in holdings)``, exactly."""
+    """A reconciled valuation, exactly:
+    ``nav == cash + holdings_value + receivables_value``."""
 
     valued_at: datetime
     cash: Fraction
     holdings: tuple[Holding, ...]
+    receivables: tuple[DividendRecord, ...] = ()
 
     @property
     def holdings_value(self) -> Fraction:
         return sum((h.value for h in self.holdings), Fraction(0))
 
     @property
+    def receivables_value(self) -> Fraction:
+        """Outstanding dividend receivables at face amount."""
+        return sum((r.outstanding for r in self.receivables), Fraction(0))
+
+    @property
     def nav(self) -> Fraction:
-        return self.cash + self.holdings_value
+        return self.cash + self.holdings_value + self.receivables_value
 
 
 def value_portfolio(state: PortfolioState, marks: Iterable[Mark], valued_at: datetime) -> Valuation:
     """Value ``state`` at ``valued_at`` from contemporaneous marks, or raise.
+
+    Only events already applied to ``state`` count: a future payment or entitlement
+    contributes nothing until the caller applies it, and a state cannot be valued before
+    its ``as_of``.
 
     ``valued_at`` must not precede the state's accounting time ``as_of``. All supplied
     marks are validated, including those for securities not held, and at most one mark per
@@ -123,4 +145,6 @@ def value_portfolio(state: PortfolioState, marks: Iterable[Mark], valued_at: dat
         Holding(security, quantity, by_security[security].price)
         for security, quantity in state.positions.items()
     )
-    return Valuation(valued_at=at, cash=state.cash, holdings=holdings)
+    return Valuation(
+        valued_at=at, cash=state.cash, holdings=holdings, receivables=state.receivables
+    )
