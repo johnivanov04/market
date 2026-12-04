@@ -1,21 +1,26 @@
-# Portfolio accounting (Phases 1C.3A and 1C.3B)
+# Portfolio accounting (Phases 1C.3A–1C.3C)
 
 Status: **implemented and tested on synthetic data only**. Phase 1C.3A covers cash,
 positions, trades, costs, valuation, stock splits and event ordering, including a
 hardening pass on same-timestamp ordering, temporal boundaries, settlement assumptions and
 duplicate corporate actions. Phase 1C.3B adds **ordinary USD cash dividends**:
-entitlement, receivables and payment. Package: `equity_research.accounting`.
+entitlement, receivables and payment. Phase 1C.3C adds **mandatory acquisitions (cash,
+stock, mixed; immediate or deferred cash), spinoffs, confirmed worthlessness and
+unresolved terminal outcomes**, documented in
+[`docs/corporate_actions.md`](corporate_actions.md). Package: `equity_research.accounting`.
 
 This layer is **accounting, not a backtester**. It applies already-determined simulated
-fills, stock splits and cash-dividend events to an immutable portfolio state, and values
+fills, stock splits, cash-dividend events and corporate actions to an immutable portfolio
+state, and values
 that state from explicitly supplied prices. It does none of the following:
 - generate orders or fills;
 - model slippage, liquidity or partial fills;
 - size or optimize positions;
 - compute performance.
 
-**Not yet supported:**
-- spinoffs, acquisitions, delistings and terminal values (Phase 1C.3C);
+**Not supported:**
+- shareholder elections, contingent consideration, complex reorganizations, deferred stock
+  delivery and recovery estimates (see `docs/corporate_actions.md`);
 - special-distribution entitlement rules, due bills, stock dividends, dividend
   withholding, foreign currencies, dividend reinvestment, partial payments,
   cancellations and unresolved recoveries;
@@ -55,6 +60,9 @@ dividends)`, immutable, created with `PortfolioState.initial(cash, as_of)`:
 - `splits_at_as_of`: securities already split at exactly `as_of`, used to reject an
   ambiguous second split or same-time dividend entitlement (see *Duplicate events*).
 - `dividends`: the lifecycle record of every processed dividend (see *Cash dividends*).
+- `corporate_actions`: the lifecycle record of every applied corporate action (see
+  `docs/corporate_actions.md`), from which `terminated_securities`,
+  `restricted_securities`, `consideration_receivables` and `transformed_at_as_of` derive.
   `receivables` and `receivables_total` derive the outstanding ones.
 
 Initial capital is explicit. There are no deposits or withdrawals: cash changes only
@@ -124,17 +132,21 @@ cost = |quantity × price| × bps / 10 000
 
 ```
 NAV = cash + Σ quantity × mark price + Σ outstanding dividend receivables
+           + Σ outstanding cash-consideration receivables
 ```
 
-`value_portfolio(state, marks, valued_at)` returns a `Valuation` with each component
-explicit (`cash`, `holdings` and `holdings_value`, `receivables` and
-`receivables_value`) and a `nav` that reconciles exactly to their sum. Receivables are
+`value_portfolio(state, marks, valued_at)` returns a **complete** `Valuation` with each
+component explicit (`cash`, `holdings` and `holdings_value`, `receivables` and
+`receivables_value`, `consideration_receivables` and `consideration_value`) and a `nav`
+that reconciles exactly to their sum. A held security frozen by an unresolved terminal
+claim raises `UnresolvedTerminalOutcomeError` instead; no partial NAV is returned. Receivables are
 covered under *Cash dividends*. It requires:
 - a `Mark(security_id, price, observed_at)` for **every** held security. Otherwise
   `MissingMarkError` is raised. A missing price is never valued at zero or carried
   forward, and the holding is never dropped;
 - mark prices strictly positive and exact. NaN, infinity, zero and floats are rejected. A
-  worthless security is a terminal-value question for Phase 1C.3C;
+  confirmed worthless security is removed by an explicit `ConfirmedWorthless` event,
+  never by a zero mark;
 - **contemporaneous** marks. `observed_at` must equal `valued_at`: a later mark raises
   `FutureMarkError`, and an earlier one raises `StaleMarkError`. No staleness or
   forward-fill policy exists yet;
@@ -371,11 +383,15 @@ of the event (its kind, side and the sign of its net cash flow), never of its id
 | Rank | Name | Events |
 |---|---|---|
 | 0 | `SPLIT` | stock splits |
-| 1 | `DIVIDEND_ENTITLEMENT` | cash-dividend entitlements (no cash moves) |
-| 2 | `DIVIDEND_PAYMENT` | cash-dividend payments (cash rises) |
-| 3 | `SELL` | sells with net cash flow `notional − cost ≥ 0` |
-| 4 | `NET_DEBIT_SELL` | sells whose explicit cost exceeds their gross proceeds |
-| 5 | `BUY` | buys |
+| 1 | `CORPORATE_ACTION` | acquisitions, spinoffs, terminal outcomes, claim resolutions (cash only rises) |
+| 2 | `DIVIDEND_ENTITLEMENT` | cash-dividend entitlements (no cash moves) |
+| 3 | `DIVIDEND_PAYMENT` | cash-dividend payments (cash rises) |
+| 4 | `CONSIDERATION_SETTLEMENT` | deferred acquisition cash paid (cash rises) |
+| 5 | `SELL` | sells with net cash flow `notional − cost ≥ 0` |
+| 6 | `NET_DEBIT_SELL` | sells whose explicit cost exceeds their gross proceeds |
+| 7 | `BUY` | buys |
+
+Corporate-action ordering and the overlap rule are detailed in `docs/corporate_actions.md`.
 
 - A split effective at `T` applies before entitlements and trades at `T`, so those are
   in post-split shares.
@@ -390,14 +406,18 @@ of the event (its kind, side and the sign of its net cash flow), never of its id
 
 A **complete simultaneous batch** is the full set of events at one timestamp, passed to
 one `apply_events` call. Because of the ranks, cash within a timestamp only rises
-(splits, entitlements, payments and cash-raising sells) and then only falls (net-debit
-sells and buys). Its lowest point is therefore the start or the end of the timestamp, and
+(splits, corporate actions, entitlements, payments, settlements and cash-raising sells)
+and then only falls (net-debit sells and buys). Its lowest point is therefore the start or the end of the timestamp, and
 positions only fall during sells. Consequently a complete simultaneous batch succeeds
 **if and only if**:
-- no security has both a split and a dividend entitlement in it (see *Duplicate events*),
-  and every dividend event is valid for the dividend's lifecycle;
-- final cash `= start cash + Σ payments + Σ trade cash_flow ≥ 0`; and
-- for each security, the total quantity sold `≤` the post-split holding.
+- no splits, corporate actions and dividend entitlements touch overlapping securities
+  (see *Duplicate events* and `docs/corporate_actions.md`), every dividend and
+  corporate-action event is valid for its lifecycle, and no trade touches an extinguished
+  or frozen security;
+- final cash `= start cash + Σ boundary consideration + Σ payments + Σ settlements +
+  Σ trade cash_flow ≥ 0`; and
+- for each security, the total quantity sold `≤` the holding after that timestamp's
+  mandatory transformations.
 
 This depends only on the aggregate: **never on event identifiers or listing order**.
 Within one rank, every event moves cash in one direction and positions in one direction,
@@ -589,7 +609,7 @@ The net change is +$949 = $1,000 price gain − $51 in costs.
 - 100 shares become exactly **100/3 shares** after a 1-for-3 reverse split. That shows as
   33.333333 at 6 decimal places through `to_decimal`, but is stored exactly.
 - A later 3-for-1 split restores exactly 100.
-- Nothing is discarded; cash-in-lieu is deferred to 1C.3C.
+- Nothing is discarded. Cash-in-lieu is not supported (see `docs/corporate_actions.md`).
 
 **4. Failed valuation due to a missing price.**
 - The portfolio holds SEC-001 and SEC-002, but only SEC-001 has a mark at the valuation
@@ -753,8 +773,8 @@ sequencing.
 - Synthetic data only. No real prices, fills or corporate-action records.
 - Contemporaneous marks only. A staleness policy, and its effect on valuation, is
   undecided.
-- Zero-price marks are rejected. Worthless securities and unresolved terminal values are
-  deferred to Phase 1C.3C.
+- Zero-price marks are rejected. Worthlessness requires an explicit `ConfirmedWorthless`
+  event; an unresolved terminal outcome blocks complete valuation until resolved.
 - No cash-in-lieu. Fractional shares are kept exactly; real brokers settle them in cash.
 - Only ordinary USD cash dividends on long positions. No special-distribution rules,
   due bills, withholding, foreign exchange, reinvestment, partial payments, cancellations,
@@ -773,7 +793,12 @@ sequencing.
   ordered.
 - One economic dividend under two `DividendId`s is double counted; it depends on future
   normalization.
-- No spinoffs, acquisitions, delistings or terminal values (later stages).
+- Corporate actions: only the mandatory acquisitions, spinoffs and terminal outcomes in
+  `docs/corporate_actions.md`, with that document's unsupported cases (elections,
+  contingent consideration, deferred stock delivery, cash-in-lieu, partially known
+  consideration, recovery estimates, cross-vendor deduplication, and others).
+- Periods without a complete NAV, because of an unresolved claim, must not be silently
+  omitted by future performance reporting.
 - Trade-date cash only; no settlement, margin or buying-power model.
 - Flat basis-point costs only, with no market-impact or spread model.
 - One economic action recorded under two IDs at different timestamps cannot be detected

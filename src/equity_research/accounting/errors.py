@@ -71,6 +71,43 @@ class DividendPaymentError(DividendError):
     amount that differs from the receivable. Partial payments are unsupported."""
 
 
+class CorporateActionError(AccountingError):
+    """A corporate-action lifecycle violation."""
+
+
+class DuplicateCorporateActionError(CorporateActionError):
+    """A normalized action, its settlement, or a claim's resolution has already been
+    processed. Detected by ``ActionId``, whatever the accounting-event IDs."""
+
+
+class CorporateActionConflictError(CorporateActionError):
+    """An ``ActionId`` is reused with different economic terms."""
+
+
+class UnknownCorporateActionError(CorporateActionError):
+    """A settlement or resolution references an action that has not been processed."""
+
+
+class ConsiderationSettlementError(CorporateActionError):
+    """A settlement that cannot settle the recorded consideration exactly (e.g. a supplied
+    amount that differs from the receivable). Partial payments are unsupported."""
+
+
+class ClaimResolutionError(CorporateActionError):
+    """A resolution incompatible with its claim: not an unresolved claim, another
+    security, or an outcome that does not take effect after the claim."""
+
+
+class TerminatedSecurityError(CorporateActionError):
+    """An event would trade, transform or create shares of a security that a terminal
+    action has permanently extinguished."""
+
+
+class RestrictedSecurityError(CorporateActionError):
+    """An event would trade or transform a security frozen by an unresolved terminal
+    claim. Only a ``ClaimResolution`` of that claim may change it."""
+
+
 class ValuationError(AccountingError):
     """A portfolio cannot be valued from the supplied marks."""
 
@@ -86,3 +123,13 @@ class FutureMarkError(ValuationError):
 class StaleMarkError(ValuationError):
     """A mark is observed before the valuation timestamp. Contemporaneous marks are
     required; no staleness policy exists yet."""
+
+
+class UnresolvedTerminalOutcomeError(ValuationError):
+    """A held security has an unresolved terminal outcome, so no complete NAV exists. It
+    is never valued at zero, at its last price, or by an ordinary mark."""
+
+    def __init__(self, message: str, *, security_id: object, action_id: object) -> None:
+        super().__init__(message)
+        self.security_id = security_id
+        self.action_id = action_id

@@ -17,27 +17,32 @@ time. Whether that information could inform an earlier trading decision is gover
 **Ordering key.** Events are applied in the order ``(timestamp, rank, event_id)``. Within one
 timestamp the ranks are:
 
-====  ========================  =====================================================
-Rank  Name                      Events
-====  ========================  =====================================================
-0     ``SPLIT``                 stock splits
-1     ``DIVIDEND_ENTITLEMENT``  cash-dividend entitlements (no cash moves)
-2     ``DIVIDEND_PAYMENT``      cash-dividend payments (cash rises)
-3     ``SELL``                  sells whose net cash flow ``notional - cost`` is ``>= 0``
-4     ``NET_DEBIT_SELL``        sells whose explicit cost exceeds their gross proceeds
-5     ``BUY``                   buys
-====  ========================  =====================================================
+====  ============================  =================================================
+Rank  Name                          Events
+====  ============================  =================================================
+0     ``SPLIT``                     stock splits
+1     ``CORPORATE_ACTION``          acquisitions, spinoffs, terminal outcomes and
+                                    claim resolutions (cash only rises)
+2     ``DIVIDEND_ENTITLEMENT``      cash-dividend entitlements (no cash moves)
+3     ``DIVIDEND_PAYMENT``          cash-dividend payments (cash rises)
+4     ``CONSIDERATION_SETTLEMENT``  deferred acquisition cash paid (cash rises)
+5     ``SELL``                      sells whose net cash flow is ``>= 0``
+6     ``NET_DEBIT_SELL``            sells whose cost exceeds their gross proceeds
+7     ``BUY``                       buys
+====  ============================  =================================================
 
-* A split effective at ``T`` applies before any other event at ``T``, so entitlements and
-  trades at ``T`` are in post-split shares. (A split and an entitlement of the *same*
-  security at one timestamp are rejected as ambiguous.)
+* Splits, corporate actions and dividend entitlements at one timestamp may not touch
+  overlapping securities (including acquisition successors and spinoff children); such
+  combinations are rejected as ambiguous, so their relative order never matters.
+* Mandatory ownership transformations at ``T`` apply before discretionary trades at
+  ``T``: a sale at ``T`` cannot avoid them, a purchase at ``T`` does not participate.
 * An entitlement at ``T`` captures the holding immediately before trading at ``T``: a sale
   at ``T`` keeps the dividend, a purchase at ``T`` does not earn it.
-* A payment at ``T`` raises cash before any cash-consuming event at ``T``.
+* Payments and settlements at ``T`` raise cash before any cash-consuming event at ``T``.
 * Every sell precedes every buy, so sale proceeds at ``T`` fund purchases at ``T``, and a
   security bought at ``T`` cannot be sold at ``T``.
 * Cash-raising sells precede cash-consuming sells. Within one timestamp, cash therefore
-  only rises (ranks 0-3) and then only falls (ranks 4-5). Its lowest point is the start or
+  only rises (ranks 0-5) and then only falls (ranks 6-7). Its lowest point is the start or
   the end of the timestamp, so whether a **complete** same-timestamp batch is feasible
   depends only on its aggregate. It never depends on ``event_id``.
 * Within a rank, every event moves cash in one direction, positions only in one
@@ -81,15 +86,19 @@ class EventRank(IntEnum):
     """Application order of events that share one timestamp."""
 
     SPLIT = 0
-    DIVIDEND_ENTITLEMENT = 1
+    CORPORATE_ACTION = 1
+    """Mandatory ownership transformations and claim resolutions; cash only rises."""
+    DIVIDEND_ENTITLEMENT = 2
     """Fixes a cash-dividend entitlement from the holding; moves no cash."""
-    DIVIDEND_PAYMENT = 2
+    DIVIDEND_PAYMENT = 3
     """Converts a previously fixed entitlement into cash."""
-    SELL = 3
+    CONSIDERATION_SETTLEMENT = 4
+    """Converts previously recognized deferred acquisition cash into cash."""
+    SELL = 5
     """A sell with nonnegative net cash flow: ``notional >= cost``."""
-    NET_DEBIT_SELL = 4
+    NET_DEBIT_SELL = 6
     """A sell whose explicit cost exceeds its gross proceeds: it consumes cash."""
-    BUY = 5
+    BUY = 7
 
 
 def require_event_id(value: object) -> None:

@@ -19,10 +19,11 @@ Phase progression (high level):
    causal timing layer, validated on synthetic calendars only; see
    [`docs/calendar_and_timing.md`](docs/calendar_and_timing.md)), 1C.2 (security identity
    and point-in-time reference records,
-   [`docs/security_identity_and_temporal_records.md`](docs/security_identity_and_temporal_records.md))
-   and 1C.3A (exact portfolio accounting and stock splits). In progress: 1C.3B, ordinary
-   USD cash-dividend entitlement and payment accounting. Both use synthetic data only
-   ([`docs/portfolio_accounting.md`](docs/portfolio_accounting.md)).
+   [`docs/security_identity_and_temporal_records.md`](docs/security_identity_and_temporal_records.md)),
+   1C.3A (exact portfolio accounting and stock splits) and 1C.3B (ordinary USD cash
+   dividends) ([`docs/portfolio_accounting.md`](docs/portfolio_accounting.md)). In
+   progress: 1C.3C, mandatory acquisitions, spinoffs and terminal outcomes
+   ([`docs/corporate_actions.md`](docs/corporate_actions.md)). All use synthetic data only.
 2. **Phase 2:** model development and tuning. This starts only after the final
    holdout is frozen.
 3. **Later:** single evaluation on the final holdout, then any consideration of live

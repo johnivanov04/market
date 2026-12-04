@@ -12,7 +12,16 @@ from hypothesis import strategies as st
 from equity_research.accounting import (
     AccountingError,
     AccountingEvent,
+    Acquisition,
+    ActionId,
     CashDividend,
+    CashTiming,
+    ClaimResolution,
+    ConfirmedWorthless,
+    Consideration,
+    ConsiderationSettlement,
+    CorporateAction,
+    CorporateActionEvent,
     DividendEntitlement,
     DividendId,
     DividendPayment,
@@ -21,8 +30,10 @@ from equity_research.accounting import (
     Mark,
     PortfolioState,
     Side,
+    Spinoff,
     StockSplit,
     Trade,
+    UnresolvedTerminalOutcome,
     apply_events,
     scenario_bps,
 )
@@ -36,10 +47,12 @@ BPS = {scenario.role: scenario_bps(scenario) for scenario in COST_MODEL.scenario
 
 SEC_A, SEC_B, SEC_C = SecurityId("SEC-A"), SecurityId("SEC-B"), SecurityId("SEC-C")
 SECURITIES = (SEC_A, SEC_B, SEC_C)
+SEC_D, SEC_E, SEC_F = SecurityId("SEC-D"), SecurityId("SEC-E"), SecurityId("SEC-F")
 START = datetime(2026, 9, 1, 13, 30, tzinfo=UTC)
 SYNTHETIC_ACTIONS = SourceId("synthetic/corporate-actions")
 SYNTHETIC_DIVIDENDS = SourceId("synthetic/dividends")
 SYNTHETIC_PAYMENTS = SourceId("synthetic/dividend-payments")
+SYNTHETIC_SETTLEMENTS = SourceId("synthetic/consideration-payments")
 
 
 def at(minutes: int) -> datetime:
@@ -132,6 +145,72 @@ def pay(
     )
 
 
+def _action_evidence(action_id: str) -> Provenance:
+    return Provenance(SYNTHETIC_ACTIONS, action_id, "synthetic-snapshot-1")
+
+
+def acquisition(
+    action_id: str,
+    security: SecurityId,
+    minute: int,
+    *,
+    cash: ExactInput = 0,
+    deferred: bool = False,
+    successor: SecurityId | None = None,
+    shares: ExactInput = 0,
+) -> Acquisition:
+    """A normalized mandatory acquisition of ``security`` at ``START + minute``: ``cash``
+    USD (at the boundary, or ``deferred``) and/or ``shares`` of ``successor`` per share."""
+    timing = None if not cash else CashTiming.DEFERRED if deferred else CashTiming.AT_EFFECTIVE
+    terms = Consideration(
+        cash_per_share=cash, cash_timing=timing, successor_id=successor, shares_per_share=shares
+    )
+    return Acquisition(
+        ActionId(action_id), security, at(minute), terms, _action_evidence(action_id)
+    )
+
+
+def spinoff(
+    action_id: str, parent: SecurityId, child: SecurityId, per_share: ExactInput, minute: int
+) -> Spinoff:
+    return Spinoff(
+        ActionId(action_id), parent, child, per_share, at(minute), _action_evidence(action_id)
+    )
+
+
+def worthless(action_id: str, security: SecurityId, minute: int) -> ConfirmedWorthless:
+    return ConfirmedWorthless(
+        ActionId(action_id), security, at(minute), _action_evidence(action_id)
+    )
+
+
+def unresolved(action_id: str, security: SecurityId, minute: int) -> UnresolvedTerminalOutcome:
+    return UnresolvedTerminalOutcome(
+        ActionId(action_id), security, at(minute), _action_evidence(action_id)
+    )
+
+
+def act(event: str, action: CorporateAction) -> CorporateActionEvent:
+    return CorporateActionEvent(EventId(event), action)
+
+
+def settle(
+    event: str, action: Acquisition, minute: int, amount: ExactInput | None = None
+) -> ConsiderationSettlement:
+    """An explicitly supplied settlement of ``action``'s deferred cash at ``START + minute``."""
+    return ConsiderationSettlement(
+        EventId(event),
+        action,
+        at(minute),
+        Provenance(SYNTHETIC_SETTLEMENTS, event, "synthetic-snapshot-1"),
+        amount,
+    )
+
+
+def resolve(event: str, claim: str, outcome: Acquisition | ConfirmedWorthless) -> ClaimResolution:
+    return ClaimResolution(EventId(event), ActionId(claim), outcome)
+
+
 # -- simultaneous-batch helpers ------------------------------------------------------------
 
 type Build = Callable[[str], AccountingEvent]
@@ -166,7 +245,11 @@ def economic_view(state: PortfolioState) -> tuple[object, ...]:
     lifecycle = {
         d: (r.eligible_quantity, r.amount, r.status, r.paid_at) for d, r in state.dividends.items()
     }
-    return (state.cash, dict(state.positions), lifecycle, state.as_of, state.last_rank)
+    actions = {
+        a: (r.eligible_quantity, r.cash_amount, r.share_amount, r.status, r.settled_at)
+        for a, r in state.corporate_actions.items()
+    }
+    return (state.cash, dict(state.positions), lifecycle, actions, state.as_of, state.last_rank)
 
 
 def unique_outcome(state: PortfolioState, builds: Sequence[Build]) -> PortfolioState | None:

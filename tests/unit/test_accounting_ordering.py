@@ -29,13 +29,19 @@ from equity_research.accounting import (
     apply_events,
     order_key,
 )
+from equity_research.security import SecurityId
 from support.synthetic_accounting import (
     SEC_A,
     SEC_B,
     SEC_C,
+    SEC_D,
+    SEC_E,
+    SEC_F,
     SECURITIES,
     START,
     Build,
+    acquisition,
+    act,
     buy,
     dividend,
     entitle,
@@ -44,11 +50,14 @@ from support.synthetic_accounting import (
     outcome,
     pay,
     sell,
+    settle,
+    spinoff,
     split,
     trade,
     unique_outcome,
 )
 
+SEC_X = SecurityId("SEC-X")  # an unheld security, acquired only in the rank-pair test
 T = 60  # minutes after START: the common timestamp of each simultaneous batch
 
 
@@ -259,8 +268,15 @@ def test_no_event_precedes_initialization_even_with_empty_history(
 # Dividends entitled at minute 10, so that payments at T are admissible.
 _EARLY_A, _EARLY_B = dividend("DIV-A-0", SEC_A, 1, 10), dividend("DIV-B-0", SEC_B, 1, 10)
 
+# Deferred cash acquisitions of unheld securities at minute 10, so settlements at T are
+# admissible (with zero amounts).
+_EARLY_F = acquisition("ACQ-F", SEC_F, 10, cash=1, deferred=True)
+_EARLY_E = acquisition("ACQ-E", SEC_E, 10, cash=1, deferred=True)
+
 _SAME_TIME = {
     EventRank.SPLIT: split("x1", SEC_A, 2, 1, T),
+    EventRank.CORPORATE_ACTION: act("c1", spinoff("SPIN-A", SEC_A, SEC_D, 1, T)),
+    EventRank.CONSIDERATION_SETTLEMENT: settle("k1", _EARLY_F, T),
     EventRank.DIVIDEND_ENTITLEMENT: entitle("d1", dividend("DIV-A-1", SEC_A, 1, T)),
     EventRank.DIVIDEND_PAYMENT: pay("p1", _EARLY_A, T),
     EventRank.SELL: sell("s1", SEC_A, 1, 1, T),
@@ -275,11 +291,19 @@ def test_incremental_same_timestamp_events_cannot_be_inserted_retroactively(
     first: EventRank, later: EventRank
 ) -> None:
     entitled = apply_events(
-        held(100, a=10, b=10), [entitle("e1", _EARLY_A), entitle("e2", _EARLY_B)]
+        held(100, a=10, b=10),
+        [
+            entitle("e1", _EARLY_A),
+            entitle("e2", _EARLY_B),
+            act("e3", _EARLY_F),
+            act("e4", _EARLY_E),
+        ],
     )
     state = apply_event(entitled, _SAME_TIME[first])
     follow_up = {
         EventRank.SPLIT: split("x9", SEC_C, 2, 1, T),  # another security: unambiguous
+        EventRank.CORPORATE_ACTION: act("c9", acquisition("ACQ-X", SEC_X, T, cash=1)),
+        EventRank.CONSIDERATION_SETTLEMENT: settle("k9", _EARLY_E, T),
         EventRank.DIVIDEND_ENTITLEMENT: entitle("d9", dividend("DIV-B-1", SEC_B, 1, T)),
         EventRank.DIVIDEND_PAYMENT: pay("p9", _EARLY_B, T),
         EventRank.SELL: sell("s9", SEC_B, 1, 1, T),

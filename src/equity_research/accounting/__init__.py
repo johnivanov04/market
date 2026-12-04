@@ -1,10 +1,26 @@
 """Deterministic portfolio accounting: cash, long positions, simulated fills, explicit
-costs, valuation, stock splits (Phase 1C.3A) and ordinary USD cash dividends (1C.3B).
+costs, valuation, stock splits (Phase 1C.3A), ordinary USD cash dividends (1C.3B), and
+mandatory acquisitions, spinoffs and terminal outcomes (1C.3C).
 
-Exact rational arithmetic throughout. See ``docs/portfolio_accounting.md``. Spinoffs,
-acquisitions, delistings and other distributions are not supported yet.
+Exact rational arithmetic throughout. See ``docs/portfolio_accounting.md`` and
+``docs/corporate_actions.md``.
 """
 
+from equity_research.accounting.corporate_actions import (
+    Acquisition,
+    ActionId,
+    ActionRecord,
+    ActionStatus,
+    CashTiming,
+    ClaimResolution,
+    ConfirmedWorthless,
+    Consideration,
+    ConsiderationSettlement,
+    CorporateAction,
+    CorporateActionEvent,
+    Spinoff,
+    UnresolvedTerminalOutcome,
+)
 from equity_research.accounting.costs import one_way_cost, scenario_bps, trade_cost
 from equity_research.accounting.dividends import (
     CashDividend,
@@ -18,9 +34,14 @@ from equity_research.accounting.errors import (
     AccountingError,
     AmbiguousCorporateActionError,
     AmbiguousSplitError,
+    ClaimResolutionError,
+    ConsiderationSettlementError,
+    CorporateActionConflictError,
+    CorporateActionError,
     DividendConflictError,
     DividendError,
     DividendPaymentError,
+    DuplicateCorporateActionError,
     DuplicateDividendError,
     DuplicateEventError,
     FutureMarkError,
@@ -29,8 +50,12 @@ from equity_research.accounting.errors import (
     InvalidAccountingInputError,
     MissingMarkError,
     OutOfOrderEventError,
+    RestrictedSecurityError,
     StaleMarkError,
+    TerminatedSecurityError,
+    UnknownCorporateActionError,
     UnknownDividendError,
+    UnresolvedTerminalOutcomeError,
     ValuationError,
 )
 from equity_research.accounting.events import EventId, EventRank, Side, StockSplit, Trade
@@ -47,9 +72,24 @@ from equity_research.accounting.valuation import Holding, Mark, Valuation, value
 __all__ = [
     "AccountingError",
     "AccountingEvent",
+    "Acquisition",
+    "ActionId",
+    "ActionRecord",
+    "ActionStatus",
     "AmbiguousCorporateActionError",
     "AmbiguousSplitError",
     "CashDividend",
+    "CashTiming",
+    "ClaimResolution",
+    "ClaimResolutionError",
+    "ConfirmedWorthless",
+    "Consideration",
+    "ConsiderationSettlement",
+    "ConsiderationSettlementError",
+    "CorporateAction",
+    "CorporateActionConflictError",
+    "CorporateActionError",
+    "CorporateActionEvent",
     "DividendConflictError",
     "DividendEntitlement",
     "DividendError",
@@ -58,6 +98,7 @@ __all__ = [
     "DividendPaymentError",
     "DividendRecord",
     "DividendStatus",
+    "DuplicateCorporateActionError",
     "DuplicateDividendError",
     "DuplicateEventError",
     "EventId",
@@ -72,11 +113,17 @@ __all__ = [
     "MissingMarkError",
     "OutOfOrderEventError",
     "PortfolioState",
+    "RestrictedSecurityError",
     "Side",
+    "Spinoff",
     "StaleMarkError",
     "StockSplit",
+    "TerminatedSecurityError",
     "Trade",
+    "UnknownCorporateActionError",
     "UnknownDividendError",
+    "UnresolvedTerminalOutcome",
+    "UnresolvedTerminalOutcomeError",
     "Valuation",
     "ValuationError",
     "apply_event",

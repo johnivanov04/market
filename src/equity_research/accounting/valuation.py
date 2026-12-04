@@ -1,11 +1,22 @@
 """Portfolio valuation from explicitly supplied, unadjusted, contemporaneous marks.
 
-    NAV = cash + sum(quantity * mark price) + outstanding dividend receivables
+    NAV = cash
+        + sum(quantity * mark price)
+        + outstanding dividend receivables
+        + outstanding cash-consideration receivables
 
 Each component is explicit in the ``Valuation``. Receivables are valued at their recorded
 face amount (an initial simplified convention: no discounting or credit risk) and need no
-security mark, so a receivable survives the sale of the shares that earned it. A payment
-moves value from receivables to cash without changing NAV.
+security mark, so a receivable survives the sale or extinguishment of the shares that
+earned it. A payment or settlement moves value from receivables to cash without changing
+NAV. Only explicitly established, unconditional cash consideration is a receivable; no
+recovery estimate ever is.
+
+**Complete or nothing.** A held security frozen by an unresolved terminal claim makes the
+NAV incomplete, so valuation raises ``UnresolvedTerminalOutcomeError`` naming the security
+and the claim, even if a mark is supplied. No partial NAV is returned, and the claim is
+never valued at zero or at its last price. A confirmed zero recovery is an explicit
+``ConfirmedWorthless`` event, never a zero mark.
 
 **No dividend double counting.** No ex-dividend price adjustment is ever manufactured.
 The market-value change of a holding comes only from the supplied unadjusted marks, and
@@ -20,7 +31,7 @@ timestamp:
 
 Every held security needs a mark (``MissingMarkError``). A missing mark is never treated
 as zero, never carried forward, and the holding is never dropped. Mark prices must be
-strictly positive. A worthless security is a terminal-value question for a later phase.
+strictly positive. A confirmed worthless security is removed by its terminal event.
 
 **Caller responsibilities.** A mark is matched to a position by ``SecurityId`` only, never
 by ticker or issuer. Valuation cannot verify that a mark is an unadjusted economic price in
@@ -41,12 +52,14 @@ from dataclasses import dataclass
 from datetime import datetime
 from fractions import Fraction
 
+from equity_research.accounting.corporate_actions import ActionRecord
 from equity_research.accounting.dividends import DividendRecord
 from equity_research.accounting.errors import (
     FutureMarkError,
     InvalidAccountingInputError,
     MissingMarkError,
     StaleMarkError,
+    UnresolvedTerminalOutcomeError,
 )
 from equity_research.accounting.numbers import ExactInput, aware_instant, positive
 from equity_research.accounting.state import PortfolioState
@@ -82,13 +95,14 @@ class Holding:
 
 @dataclass(frozen=True, slots=True)
 class Valuation:
-    """A reconciled valuation, exactly:
-    ``nav == cash + holdings_value + receivables_value``."""
+    """A complete, reconciled valuation, exactly:
+    ``nav == cash + holdings_value + receivables_value + consideration_value``."""
 
     valued_at: datetime
     cash: Fraction
     holdings: tuple[Holding, ...]
     receivables: tuple[DividendRecord, ...] = ()
+    consideration_receivables: tuple[ActionRecord, ...] = ()
 
     @property
     def holdings_value(self) -> Fraction:
@@ -100,8 +114,13 @@ class Valuation:
         return sum((r.outstanding for r in self.receivables), Fraction(0))
 
     @property
+    def consideration_value(self) -> Fraction:
+        """Outstanding deferred acquisition cash at face amount."""
+        return sum((r.outstanding for r in self.consideration_receivables), Fraction(0))
+
+    @property
     def nav(self) -> Fraction:
-        return self.cash + self.holdings_value + self.receivables_value
+        return self.cash + self.holdings_value + self.receivables_value + self.consideration_value
 
 
 def value_portfolio(state: PortfolioState, marks: Iterable[Mark], valued_at: datetime) -> Valuation:
@@ -120,6 +139,13 @@ def value_portfolio(state: PortfolioState, marks: Iterable[Mark], valued_at: dat
         raise InvalidAccountingInputError(
             f"cannot value at {at.isoformat()}, before the state's accounting time "
             f"{state.as_of.isoformat()}"
+        )
+    for claim in state.unresolved_claims:
+        raise UnresolvedTerminalOutcomeError(
+            f"{claim.security_id} ({claim.eligible_quantity} shares) has the unresolved "
+            f"terminal outcome {claim.action_id}; no complete NAV exists",
+            security_id=claim.security_id,
+            action_id=claim.action_id,
         )
     by_security: dict[SecurityId, Mark] = {}
     for mark in marks:
@@ -146,5 +172,9 @@ def value_portfolio(state: PortfolioState, marks: Iterable[Mark], valued_at: dat
         for security, quantity in state.positions.items()
     )
     return Valuation(
-        valued_at=at, cash=state.cash, holdings=holdings, receivables=state.receivables
+        valued_at=at,
+        cash=state.cash,
+        holdings=holdings,
+        receivables=state.receivables,
+        consideration_receivables=state.consideration_receivables,
     )
