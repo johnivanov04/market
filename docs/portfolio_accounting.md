@@ -804,4 +804,7 @@ sequencing.
 - One economic action recorded under two IDs at different timestamps cannot be detected
   here; it depends on future normalization.
 - Rationals can grow large denominators over very long sequences. Exactness is chosen over
-  compactness, without performance evidence of a problem; reporting rounds explicitly.
+  compactness; synthetic measurements show bounded denominators, and reporting rounds explicitly.
+- Every applied event revalidates the whole recorded history, so cost grows with history
+  length (measured in `docs/phase_1c_integration_review.md`). Long real-history runs need a
+  later design decision; no caching or indexing exists.

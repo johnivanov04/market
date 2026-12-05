@@ -20,10 +20,13 @@ Phase progression (high level):
    [`docs/calendar_and_timing.md`](docs/calendar_and_timing.md)), 1C.2 (security identity
    and point-in-time reference records,
    [`docs/security_identity_and_temporal_records.md`](docs/security_identity_and_temporal_records.md)),
-   1C.3A (exact portfolio accounting and stock splits) and 1C.3B (ordinary USD cash
-   dividends) ([`docs/portfolio_accounting.md`](docs/portfolio_accounting.md)). In
-   progress: 1C.3C, mandatory acquisitions, spinoffs and terminal outcomes
-   ([`docs/corporate_actions.md`](docs/corporate_actions.md)). All use synthetic data only.
+   1C.3A (exact portfolio accounting and stock splits), 1C.3B (ordinary USD cash
+   dividends) ([`docs/portfolio_accounting.md`](docs/portfolio_accounting.md)) and 1C.3C
+   (mandatory acquisitions, spinoffs and terminal outcomes,
+   [`docs/corporate_actions.md`](docs/corporate_actions.md)). All are validated on
+   synthetic data only. The cumulative review, with limitations and known performance
+   limits, is in [`docs/phase_1c_integration_review.md`](docs/phase_1c_integration_review.md).
+   No real-data ingestion, universe construction, labels or backtester exist yet.
 2. **Phase 2:** model development and tuning. This starts only after the final
    holdout is frozen.
 3. **Later:** single evaluation on the final holdout, then any consideration of live

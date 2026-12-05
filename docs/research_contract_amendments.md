@@ -10,12 +10,14 @@ file. Original contract text is never rewritten.
 | AMD-2026-12-01-B | 2026-12-01 | `time_and_execution_contract.md` | Unexpected closures |
 | AMD-2026-12-01-C | 2026-12-01 | `time_and_execution_contract.md`, `research_contract.md` | Missed execution |
 | AMD-2026-12-01-D | 2026-12-01 | `universe_contract.md`: introduces `INITIAL_UNIVERSE_V2` | Universe lookback timing |
+| AMD-2026-12-03-E | 2026-12-03 | `time_and_execution_contract.md` | Signal-time availability row (clarification) |
 
 **Machine-readable changes.**
 - Only D changes the configuration: `configs/phase1/base.yaml` now selects
   `INITIAL_UNIVERSE_V2`, whose timing semantics are typed fields.
 - `INITIAL_UNIVERSE_V1` and every numeric threshold are unchanged.
 - The timing, target, cost and holdout values in `base.yaml` are unchanged.
+- E is a documentation clarification only. It changes no configuration, code or behavior.
 
 Implementation status is given per amendment.
 
@@ -134,3 +136,35 @@ calendar) from **security-specific observed history** (the security's own rows).
 Universe construction is not implemented.
 - Calendar support exists: `trailing_sessions(S, 60)` is inclusive of `S`.
 - The 252-session history window is `trailing_sessions(previous_session(S), 252)`.
+
+---
+
+## AMD-2026-12-03-E — Signal-time availability row (clarification)
+
+**Clarifies.** In `time_and_execution_contract.md`, the "Four distinct times" table row for
+**Signal time** says "Only information with `known_at <= signal time` may be used".
+AMD-2026-12-01-A superseded the corresponding sentence under "Signal timestamp" but did not
+name this row. This amendment supersedes that row explicitly.
+
+**Authoritative rule.** Eligibility is decided per observation against the **actual decision
+timestamp** `D`, never against the market close:
+
+| `known_at` basis | Eligible at `D` iff |
+|---|---|
+| `ACTUAL` | `known_at <= D` |
+| `CONSERVATIVE_BOUND` | `known_at < D` |
+| `ESTIMATED` | never |
+| missing | never |
+
+The regular-session close of the signal session is the earliest signal boundary. It does
+**not** prove that any observation, including that session's closing price, has arrived.
+
+**Does not change.**
+- production code;
+- configuration values;
+- universe versions;
+- research behavior.
+
+`equity_research.calendar.availability` already implements exactly this rule (AMD-2026-12-01-A).
+
+**Status.** Documentation only. The original row is left as written, as for every amendment.

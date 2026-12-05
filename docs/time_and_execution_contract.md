@@ -122,3 +122,5 @@ Consequences:
 
 - 2026-12-01: AMD-2026-12-01-A, -B, -C
   ([`research_contract_amendments.md`](research_contract_amendments.md)).
+- 2026-12-03: AMD-2026-12-03-E clarifies that the "Signal time" row of the
+  "Four distinct times" table is superseded by the per-basis availability rule.
