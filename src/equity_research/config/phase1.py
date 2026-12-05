@@ -48,3 +48,13 @@ class Phase1Config(FrozenModel):
     universe: UniverseSpec
     transaction_costs: TransactionCostModel
     final_holdout: FinalHoldout
+
+    @model_validator(mode="after")
+    def _universe_timing_is_explicit(self) -> Self:
+        if not self.universe.has_explicit_timing_semantics:
+            raise ValueError(
+                f"universe {self.universe.version} does not specify its lookback and price "
+                "timing semantics; Phase-1 research requires a version that does (e.g. "
+                "INITIAL_UNIVERSE_V2)"
+            )
+        return self

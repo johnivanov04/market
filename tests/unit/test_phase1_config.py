@@ -20,6 +20,7 @@ from pydantic import ValidationError
 
 from equity_research.config import (
     INITIAL_UNIVERSE_V1,
+    INITIAL_UNIVERSE_V2,
     ConfigSyntaxError,
     FinalHoldout,
     Phase1Config,
@@ -57,7 +58,7 @@ def test_canonical_phase1_yaml_encodes_the_frozen_contract() -> None:
     assert cfg.primary_target.cross_sectional_transform == "percentile_rank"
     assert cfg.portfolio.long_only is True
     assert cfg.portfolio.max_gross_exposure == 1.0
-    assert cfg.universe == INITIAL_UNIVERSE_V1
+    assert cfg.universe == INITIAL_UNIVERSE_V2
     costs = {s.name: (s.role, s.one_way_bps) for s in cfg.transaction_costs.scenarios}
     assert costs == {
         "base": ("base", 10.0),
@@ -69,6 +70,19 @@ def test_canonical_phase1_yaml_encodes_the_frozen_contract() -> None:
     assert cfg.final_holdout.interval is None
     assert cfg.final_holdout.frozen_on is None
     assert "data-coverage audit" in cfg.final_holdout.reason
+
+
+def test_phase1_config_rejects_universe_without_timing_semantics() -> None:
+    data = _base_data()
+    data["universe"] = INITIAL_UNIVERSE_V1.model_dump(mode="json")
+    with pytest.raises(ValidationError, match="timing semantics"):
+        _load(data)
+
+
+def test_universe_version_changes_phase1_hash() -> None:
+    v2 = load_phase1_config(BASE_YAML)
+    assert config_hash(v2.universe) == config_hash(INITIAL_UNIVERSE_V2)
+    assert config_hash(v2.universe) != config_hash(INITIAL_UNIVERSE_V1)
 
 
 def test_loading_is_deterministic() -> None:

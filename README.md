@@ -14,8 +14,19 @@ broker integration.
 Phase progression (high level):
 
 1. **Phase 1:** contracts, data audit and normalization, universe, labels, simple
-   baselines, and an evaluation harness. The current step, 1A, covers only the
-   repository foundation and the typed research contracts.
+   baselines, and an evaluation harness. Implemented so far: 1A (repository foundation
+   and typed research contracts) and 1C.1 (a vendor-independent exchange calendar and
+   causal timing layer, validated on synthetic calendars only; see
+   [`docs/calendar_and_timing.md`](docs/calendar_and_timing.md)), 1C.2 (security identity
+   and point-in-time reference records,
+   [`docs/security_identity_and_temporal_records.md`](docs/security_identity_and_temporal_records.md)),
+   1C.3A (exact portfolio accounting and stock splits), 1C.3B (ordinary USD cash
+   dividends) ([`docs/portfolio_accounting.md`](docs/portfolio_accounting.md)) and 1C.3C
+   (mandatory acquisitions, spinoffs and terminal outcomes,
+   [`docs/corporate_actions.md`](docs/corporate_actions.md)). All are validated on
+   synthetic data only. The cumulative review, with limitations and known performance
+   limits, is in [`docs/phase_1c_integration_review.md`](docs/phase_1c_integration_review.md).
+   No real-data ingestion, universe construction, labels or backtester exist yet.
 2. **Phase 2:** model development and tuning. This starts only after the final
    holdout is frozen.
 3. **Later:** single evaluation on the final holdout, then any consideration of live
@@ -28,7 +39,8 @@ Frozen decisions live in [`docs/`](docs/). Their machine-readable form is
 `equity_research.config`:
 
 - [Research contract](docs/research_contract.md)
-- [Universe contract (`INITIAL_UNIVERSE_V1`)](docs/universe_contract.md)
+- [Universe contract (`INITIAL_UNIVERSE_V2`; original `INITIAL_UNIVERSE_V1`)](docs/universe_contract.md)
+- [Contract amendments](docs/research_contract_amendments.md)
 - [Time and execution contract](docs/time_and_execution_contract.md)
 - [Data contract](docs/data_contract.md)
 - [Experiment contract](docs/experiment_contract.md)
