@@ -27,6 +27,20 @@ Phase progression (high level):
    synthetic data only. The cumulative review, with limitations and known performance
    limits, is in [`docs/phase_1c_integration_review.md`](docs/phase_1c_integration_review.md).
    No real-data ingestion, universe construction, labels or backtester exist yet.
+   Phase 1D prepares for licensed vendor data in stages:
+   - **1D.1A** (implemented): private storage outside the repository, runtime-only
+     credentials and publication safeguards
+     ([`docs/private_data_management.md`](docs/private_data_management.md)).
+   - **1D.1B**: a deterministic vendor API client and validation probes, tested on
+     synthetic fixtures.
+   - **1D.1C**: objective acceptance criteria, probe coverage and a trial-readiness
+     review.
+   - **1D.2**: a controlled vendor trial and empirical validation.
+   - **1D.3**: conditional production ingestion.
+
+   Performance engineering of the accounting and reference layers (see the Phase 1C
+   review) must precede full-scale historical backtests. Vendor limitations never
+   weaken accounting or causal guarantees.
 2. **Phase 2:** model development and tuning. This starts only after the final
    holdout is frozen.
 3. **Later:** single evaluation on the final holdout, then any consideration of live
@@ -66,7 +80,18 @@ git diff --check
 
 Set `HYPOTHESIS_PROFILE=ci` to make property-based tests derandomized.
 
-## Credentials
+## Credentials and licensed data
 
 Do not add data-vendor or broker credentials, API keys, or tokens to this repository.
-No data source or broker is integrated yet.
+Credentials are supplied at runtime through environment variables. Licensed data lives
+in a private root outside the repository. No data source or broker is integrated yet.
+
+Once per clone, activate the pre-commit publication guard and create the private root:
+
+```sh
+uv run python -m equity_research.private_data.publication_guard install
+uv run python -m equity_research.private_data.storage init
+```
+
+See [`docs/private_data_management.md`](docs/private_data_management.md). These are
+safeguards against mistakes, not security boundaries.
