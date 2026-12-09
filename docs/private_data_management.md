@@ -86,8 +86,8 @@ the same before creating anything. The root is rejected if it:
 ## 2. Credentials
 
 **Policy:**
-- Credentials are supplied **at runtime** through environment variables. The future
-  market-data client will read `INTRINIO_API_KEY`.
+- Credentials are supplied **at runtime** through environment variables. The vendor
+  probe client (Phase 1D.1B) reads `INTRINIO_API_KEY`, only for `run --live`.
 - `runtime_secrets.load_secret(os.environ, NAME)` fails explicitly with
   `MissingCredentialError` when the variable is unset or blank. The message names the
   variable, never a value.
@@ -99,10 +99,13 @@ the same before creating anything. The root is rejected if it:
   passes through `redact_text`, which removes the listed secrets' raw and URL-encoded
   forms. Redaction removes known values and known parameter names only; it is not
   general secret detection and is not infallible.
-- **Requirement for the future API client (1D.1B):** never record request headers,
-  full request URLs, response bodies or transport exceptions (whose messages often
-  quote the URL) without filtering them through `redact_url`/`redact_text` first, and
-  keep debug-level HTTP logging of third-party libraries disabled.
+- **Requirement for any API client:** never record request headers, full request URLs,
+  response bodies or transport exceptions (whose messages often quote the URL) without
+  filtering them through `redact_url`/`redact_text` first, and keep debug-level HTTP
+  logging of third-party libraries disabled. The Phase 1D.1B client meets this by
+  sending the key only as a header, recording URLs that never contain it, and replacing
+  transport exceptions with fixed messages
+  ([`docs/data_probe_infrastructure.md`](data_probe_infrastructure.md)).
 - **Never:**
   - hard-coded keys;
   - keys in tracked files, configuration, manifests, logs, exception messages or debug

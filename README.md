@@ -31,8 +31,9 @@ Phase progression (high level):
    - **1D.1A** (implemented): private storage outside the repository, runtime-only
      credentials and publication safeguards
      ([`docs/private_data_management.md`](docs/private_data_management.md)).
-   - **1D.1B**: a deterministic vendor API client and validation probes, tested on
-     synthetic fixtures.
+   - **1D.1B** (implemented): a deterministic vendor API client and validation probes,
+     tested on synthetic responses only; no live request has been made
+     ([`docs/data_probe_infrastructure.md`](docs/data_probe_infrastructure.md)).
    - **1D.1C**: objective acceptance criteria, probe coverage and a trial-readiness
      review.
    - **1D.2**: a controlled vendor trial and empirical validation.
@@ -84,7 +85,8 @@ Set `HYPOTHESIS_PROFILE=ci` to make property-based tests derandomized.
 
 Do not add data-vendor or broker credentials, API keys, or tokens to this repository.
 Credentials are supplied at runtime through environment variables. Licensed data lives
-in a private root outside the repository. No data source or broker is integrated yet.
+in a private root outside the repository. No broker is integrated. The vendor probe
+client is offline unless explicitly run with `--live` and a request budget.
 
 Once per clone, activate the pre-commit publication guard and create the private root:
 
