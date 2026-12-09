@@ -207,3 +207,55 @@ def fundamental(identifier: str, **overrides: object) -> dict[str, object]:
     }
     record.update(overrides)
     return record
+
+
+# --- stored-run helpers (Phase 1D.1C) ------------------------------------------------
+
+
+def saved_retrieval(
+    key: str, *payloads: object, completion: str = "complete", failure: str | None = None
+) -> object:
+    """A ``SavedRetrieval`` built from synthetic payloads (decoded exactly like stored pages)."""
+    from equity_research.vendors.intrinio.artifacts import SavedRetrieval
+    from equity_research.vendors.intrinio.client import decode_json_object
+    from equity_research.vendors.intrinio.endpoints import endpoint
+    from equity_research.vendors.intrinio.errors import FailureCategory
+    from equity_research.vendors.intrinio.pagination import Completion
+
+    return SavedRetrieval(
+        retrieval_id=f"syn-{key}",
+        endpoint=endpoint(key),
+        identifier="SYN",
+        query={},
+        completion=Completion(completion),
+        failure=FailureCategory(failure) if failure else None,
+        detail="synthetic",
+        payloads=tuple(decode_json_object(body(p)) for p in payloads),
+        started_at="2026-12-07T00:00:00+00:00",
+        completed_at="2026-12-07T00:00:01+00:00",
+    )
+
+
+def store_run(
+    layout: PrivateLayout,
+    probe_id: str,
+    params: dict[str, str],
+    handler: Handler,
+    *,
+    budget: int = 100,
+    clock: FakeClock | None = None,
+) -> str:
+    """Execute a probe against a synthetic routing transport; return the stored run id."""
+    from equity_research.vendors.intrinio.artifacts import ArtifactStore
+    from equity_research.vendors.intrinio.probes.framework import execute_probe
+    from equity_research.vendors.intrinio.probes.registry import get_probe
+
+    run = execute_probe(
+        get_probe(probe_id),
+        params,
+        client=make_client(RoutingTransport(handler), budget=budget, clock=clock),
+        store=ArtifactStore(layout),
+        client_version="synthetic",
+        mode="synthetic",
+    )
+    return run.run_id

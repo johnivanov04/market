@@ -75,8 +75,10 @@ def _endpoint(
     parameters: tuple[str, ...] = (),
     doc_slug: str,
     method_documented: bool = True,
+    page_size: bool = True,
 ) -> Endpoint:
-    allowed = frozenset(parameters) | ({"page_size"} if paginated else frozenset[str]())
+    sized = paginated and page_size
+    allowed = frozenset(parameters) | ({"page_size"} if sized else frozenset[str]())
     return Endpoint(
         key=key,
         path=path,
@@ -247,6 +249,23 @@ ENDPOINTS: Final[Mapping[str, Endpoint]] = {
             paginated=False,
             doc_slug="get_filing_by_id_v2",
             method_documented=False,
+        ),
+        _endpoint(
+            "fundamental_reported_financials",
+            "/fundamentals/{identifier}/reported_financials",
+            "reported_financials",
+            paginated=True,
+            doc_slug="get_fundamental_reported_financials_v2",
+            method_documented=False,
+            page_size=False,  # only next_page is documented
+        ),
+        _endpoint(
+            "account_usage",
+            "/account/current_usage",
+            None,
+            paginated=False,
+            doc_slug="get_account_current_usage_v2",
+            method_documented=False,  # GET per the help centre, not the reference page
         ),
     )
 }

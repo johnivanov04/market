@@ -34,8 +34,9 @@ Phase progression (high level):
    - **1D.1B** (implemented): a deterministic vendor API client and validation probes,
      tested on synthetic responses only; no live request has been made
      ([`docs/data_probe_infrastructure.md`](docs/data_probe_infrastructure.md)).
-   - **1D.1C**: objective acceptance criteria, probe coverage and a trial-readiness
-     review.
+   - **1D.1C** (implemented): the remaining probes, offline cross-run comparisons and an
+     acceptance-criteria evaluator, all tested on synthetic responses; the trial itself
+     is pre-registered privately.
    - **1D.2**: a controlled vendor trial and empirical validation.
    - **1D.3**: conditional production ingestion.
 

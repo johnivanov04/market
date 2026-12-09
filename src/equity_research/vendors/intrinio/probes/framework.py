@@ -385,8 +385,25 @@ def execute_probe(
     return ProbeRun(run_id=run_id, result=result, run_manifest=run_manifest, report=report)
 
 
+@dataclass(frozen=True, slots=True)
+class StoredRun:
+    """A stored run reloaded and validated against its probe's plan."""
+
+    run_id: str
+    record: Mapping[str, object]
+    params: Mapping[str, str]
+    planned: tuple[PlannedRequest, ...]
+    saved: Mapping[str, SavedRetrieval]
+
+
 def analyze_run(probe: Probe, store: ArtifactStore, run_id: str) -> ProbeResult:
     """Offline analysis of a stored run. Sends nothing."""
+    run = load_run(probe, store, run_id)
+    return evaluate(probe, run.params, run.planned, run.saved)
+
+
+def load_run(probe: Probe, store: ArtifactStore, run_id: str) -> StoredRun:
+    """Reload a run, checking every retrieval against the planned scope of its label."""
     run = store.load_run(run_id)
     if run.get("probe_id") != probe.probe_id:
         raise ProbeParameterError(f"run {run_id} belongs to probe {run.get('probe_id')!r}")
@@ -414,4 +431,4 @@ def analyze_run(probe: Probe, store: ArtifactStore, run_id: str) -> ProbeResult:
                 "(endpoint, identifier or query differ)"
             )
         saved[label] = retrieval
-    return evaluate(probe, params, tuple(planned.values()), saved)
+    return StoredRun(run_id, run, params, tuple(planned.values()), saved)

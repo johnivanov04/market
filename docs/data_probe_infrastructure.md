@@ -190,7 +190,40 @@ Each probe has four separate stages:
 | `identity.reference` | security vs issuer ids; missing, duplicate and conflicting ids; ticker reuse vs concurrent securities; delisted discovery; whether classifications have historical evidence |
 | `prices.daily` | schema, nulls, intraperiod rows, duplicates and conflicts, ordering, OHLCV validity, decimal precision, extent vs documented first price, candidate weekday gaps, raw/adjusted ratio breaks vs adjustment records, fields needed for universe and execution rules |
 | `corporate_actions.coverage` | split and dividend evidence; acquisition, spinoff, successor and terminal-outcome capabilities (reported unsupported when no documented field exists) |
-| `fundamentals.availability` | timestamp form (date only, naive, with offset); filings before period end; period-end leakage against supplied decision times; restatement retention; values updated after filing |
+| `fundamentals.availability` | timestamp form (date only, naive, with offset); filings before period end; period-end leakage against supplied decision times; restatement retention; values updated after filing; optional as-reported values per fundamental id |
+| `account.usage` | the documented usage endpoint: per access code count, limit, reset seconds and percentage (all reported as strings); conflicting or missing quota information stays unknown |
+| `identity.merger_splicing` | target and acquirer against **supplied** boundaries (target last trading date, optional acquirer first trading date): distinct ids, target history retained, predecessor rows in the acquirer, ticker-based history. Contradictions fail; overlaps and identical rows are only suspicious |
+| `listing.exchange_history` | vendor listing evidence against **supplied** listing periods (`START:END:VENUE;...`, venue a MIC or `OTC`): dated membership (unsupported when absent), current metadata vs supplied history, unmarked OTC-period rows |
+| `pagination.exchange_prices` | one per-date exchange price retrieval at a chosen page size, for cross-run comparison |
+
+### Offline comparisons
+
+Comparisons reload runs with full integrity checks and send nothing:
+
+| Command | Compares |
+|---|---|
+| `compare pagination` | two or more runs of an equivalent scope (page size may differ): record multisets with duplicates preserved, ordering, missing, additional and changed observations, page structure. Differences are never reported as pagination failures by themselves |
+| `compare fundamentals` | two or more snapshots with identical scope: identity changes under one id (fail), new, removed and re-dated records, revision metadata, and as-reported value changes with original and later values side by side (a change without any revision metadata fails) |
+| `compare usage` | vendor-counted usage before and after a set of runs, against locally attempted requests and stored successful responses; all four quantities are kept apart |
+
+Incompatible scopes are refused; incomplete inputs give `INCOMPLETE` and nothing is
+compared. Retrieval times are observation times, never availability times, and no
+observed change over a short interval proves historical point-in-time integrity.
+
+### Acceptance evaluation
+
+`equity_research.vendors.intrinio.acceptance` maps pre-registered criteria to probe
+checks and derives an **advisory** candidate outcome:
+- no evidence is `NOT_EVALUATED`;
+- any `FAIL` or `UNSUPPORTED` evidence is `NOT_MET`;
+- `MET` needs every listed check observed and passing, from results that were neither
+  denied nor incomplete;
+- manual criteria need recorded manual evidence, which can never override a `NOT_MET`.
+
+The candidate outcome is one of approved as primary, requires a supplemental source,
+rejected or inconclusive. Limited-scope approval is a human judgment from the per-area
+rollup, and the candidate never changes the recorded decision. The detailed criteria,
+cases and schedule are private.
 
 ### Result categories
 
@@ -235,7 +268,15 @@ uv run python -m equity_research.vendors.intrinio.cli describe prices.daily
 uv run python -m equity_research.vendors.intrinio.cli plan prices.daily --param identifier=XYZ
 uv run python -m equity_research.vendors.intrinio.cli run prices.daily --param identifier=XYZ   # still a dry run
 uv run python -m equity_research.vendors.intrinio.cli analyze <run_id>                         # stored data only
+uv run python -m equity_research.vendors.intrinio.cli compare pagination <run> <run> [--label L]
+uv run python -m equity_research.vendors.intrinio.cli compare fundamentals <run> <run>
+uv run python -m equity_research.vendors.intrinio.cli compare usage <before> <after> --between <run>...
+uv run python -m equity_research.vendors.intrinio.cli evaluate --run <run> ... \
+    [--compare-pagination L:<run>,<run>] [--compare-fundamentals <run>,<run>] \
+    [--compare-usage <before>,<run>...,<after>] [--manual <private evidence.json>]
 ```
+
+`compare` and `evaluate` write private reports and worksheets and print statuses only.
 
 **Live execution** happens only with `run <probe> --live --max-requests N`. It also
 requires:
@@ -267,11 +308,12 @@ Before any live run (Phase 1D.2):
   call it. A 403 is an entitlement result.
 - **No documented field** for acquisition consideration, spinoffs, successor
   identifiers or terminal proceeds; these remain unsupported.
-- **Probes assigned to Phase 1D.1C** (not implemented): account usage and practical
-  limits, merger history splicing, OTC and exchange-history periods, fundamental
-  revision comparison across snapshots, and cross-run pagination determinism.
-  Reusable for them: the endpoint catalogue, stored retrievals with hashes, offline
-  re-analysis of runs, and the run and manifest structure for comparing snapshots.
+- **Supplied evidence:** merger boundaries and listing periods are inputs from
+  independent sources; their accuracy bounds the conclusions. No boundary, venue or
+  consideration is inferred from prices.
+- **Usage accounting:** what the vendor counts per request, the unit of its limit and its
+  reset window are undocumented; the usage comparison reports local and vendor counts
+  separately rather than reconciling them.
 - **Transport limits:** the socket timeout and elapsed-time budget do not interrupt a
   single read that keeps receiving data slowly (see section 3). Credential-echo
   detection covers the known key's raw, URL-encoded and JSON-escaped forms only.

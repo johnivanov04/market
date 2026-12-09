@@ -97,6 +97,16 @@ def plan(params: Mapping[str, str]) -> tuple[PlannedRequest, ...]:
         requests.append(
             PlannedRequest(f"fundamental_{index}", "fundamental", identifier, {}, 1, required=False)
         )
+        requests.append(
+            PlannedRequest(
+                f"reported_financials_{index}",
+                "fundamental_reported_financials",
+                identifier,
+                {},
+                3,
+                required=False,
+            )
+        )
     return tuple(requests)
 
 

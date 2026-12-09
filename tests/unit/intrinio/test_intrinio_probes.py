@@ -153,6 +153,18 @@ def test_registry_probes_plan_within_their_caps() -> None:
         "prices.daily": {"identifier": "SYN"},
         "corporate_actions.coverage": {"identifier": "SYN"},
         "fundamentals.availability": {"company": "SYN", "fundamental_ids": "fun_A"},
+        "account.usage": {},
+        "identity.merger_splicing": {
+            "target": "sec_T",
+            "acquirer": "sec_A",
+            "target_last_date": "2022-10-27",
+            "target_ticker": "SYN",
+        },
+        "listing.exchange_history": {
+            "identifier": "sec_L",
+            "listing_periods": "2000-01-03:2002-01-11:XNYS;2002-01-14:2004-11-17:OTC",
+        },
+        "pagination.exchange_prices": {"date": "2024-06-03", "tickers": "AAA,BBB"},
     }
     for probe_id, probe in PROBES.items():
         planned = probe.plan(params[probe_id])
