@@ -34,3 +34,28 @@ data/
 *.feather
 *.arrow
 *.duckdb
+
+# Phase 1D.1A: keep credentials, licensed data and private outputs out of git.
+# Licensed data belongs in the private root outside the repository
+# (docs/private_data_management.md). These rules are a backstop, not a boundary.
+.netrc
+*.p12
+*.pfx
+*.keychain-db
+raw_responses/
+bulk_downloads/
+private/
+*.sqlite
+*.sqlite3
+*.db
+*.h5
+*.hdf5
+*.pkl
+*.zip
+*.tar
+*.tgz
+*.tar.gz
+*.7z
+tmp/
+*.tmp
+.cache/
